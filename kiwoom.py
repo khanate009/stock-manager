@@ -25,7 +25,8 @@ BASE = "https://api.kiwoom.com"
 ENV = Path(__file__).resolve().parent / ".env"
 NAMES = ("KIWOOM_APP_KEY", "KIWOOM_SECRET_KEY")
 MAX_PAGES = 50
-SITE = "https://khanate009.github.io"
+SITE = "https://stock-manager-roan-nine.vercel.app/"
+ORIGINS = ("https://stock-manager-roan-nine.vercel.app", "https://khanate009.github.io")
 PORT = 8765  # index.html의 LIVE_URL과 같아야 한다.
 CALL_GAP = 1.1  # 시세 요청 사이 간격(초)
 CACHE_SECONDS = 20
@@ -221,7 +222,7 @@ class Prices:
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         # 내 웹페이지에서 온 요청만 받는다. 시세만 보내고 키와 잔고는 보내지 않는다.
-        if self.headers.get("Origin") != SITE or self.headers.get("Host") != f"127.0.0.1:{PORT}":
+        if self.headers.get("Origin") not in ORIGINS or self.headers.get("Host") != f"127.0.0.1:{PORT}":
             return self.reply(403, {"error": "허용되지 않은 요청입니다."})
         url = urllib.parse.urlsplit(self.path)
         code = urllib.parse.parse_qs(url.query).get("code", [""])[0]
@@ -240,7 +241,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
-            self.send_header("Access-Control-Allow-Origin", SITE)
+            if self.headers.get("Origin") in ORIGINS:
+                self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
             self.send_header("Vary", "Origin")
             self.end_headers()
             self.wfile.write(body)
@@ -266,7 +268,7 @@ def serve(keys):
         server.prices = Prices(keys)
         print("연결 성공. '내 주식 관리'에 시세를 보내는 중입니다.")
         print("이 창을 켜 둔 동안만 시세가 갱신됩니다. 끝내려면 창을 닫으세요.")
-        webbrowser.open(SITE + "/stock-manager/")
+        webbrowser.open(SITE)
         server.serve_forever()
 
 

@@ -25,6 +25,10 @@ class KiwoomError(Exception):
     pass
 
 
+class Rejected(KiwoomError):
+    """키움이 요청을 받아서 거절했다고 분명히 답한 경우"""
+
+
 def load_keys():
     values = {}
     if ENV.exists():
@@ -74,7 +78,9 @@ def post(path, body, headers=None):
         raise KiwoomError(f"키움 서버가 알 수 없는 응답을 보냈습니다. (HTTP {status})")
     if status != 200 or str(data.get("return_code")) != "0":
         message = data.get("return_msg") or data.get("message") or "메시지 없음"
-        raise KiwoomError(f"키움 오류: {message} (HTTP {status}, 코드 {data.get('return_code')})")
+        refused = status < 500 and str(data.get("return_code", "0")) != "0"
+        raise (Rejected if refused else KiwoomError)(
+            f"키움 오류: {message} (HTTP {status}, 코드 {data.get('return_code')})")
     return data, head
 
 
@@ -114,26 +120,33 @@ def show_price(token, code):
           f"  전일 대비 {number(data, 'pred_pre'):+,}원 ({number(data, 'flu_rt', float):+.2f}%)")
 
 
-def show_balance(token):
-    # qry_tp 1: 같은 종목을 합산해서 조회
-    body = {"qry_tp": "1", "dmst_stex_tp": "KRX"}
-    items, total, next_key = [], None, ""
+def read_pages(token, api_id, path, body, list_name):
+    """여러 페이지로 나뉜 목록을 끝까지 읽어 (첫 응답, 전체 목록)을 돌려준다."""
+    items, first, next_key = [], None, ""
     for _ in range(MAX_PAGES):
-        data, head = call(token, "kt00018", "/api/dostk/acnt", body, next_key)
-        total = total or data
-        page = data.get("acnt_evlt_remn_indv_tot")
+        data, head = call(token, api_id, path, body, next_key)
+        first = first or data
+        page = data.get(list_name)
         if not isinstance(page, list):
-            raise KiwoomError("응답에 보유 종목 목록이 없습니다. 이 메시지를 Claude에게 알려주세요.")
+            raise KiwoomError(f"응답에 '{list_name}' 목록이 없습니다. 이 메시지를 Claude에게 알려주세요.")
         items += page
         if head.get("cont-yn") != "Y":
-            break
+            return first, items
         next_key = head.get("next-key") or ""
         if not next_key:
-            raise KiwoomError("다음 페이지 정보가 없어 잔고를 끝까지 읽지 못했습니다.")
+            raise KiwoomError("다음 페이지 정보가 없어 목록을 끝까지 읽지 못했습니다.")
         time.sleep(1)
-    else:
-        raise KiwoomError("보유 종목이 너무 많아 잔고를 끝까지 읽지 못했습니다.")
+    raise KiwoomError("목록이 너무 길어 끝까지 읽지 못했습니다.")
 
+
+def get_balance(token):
+    # qry_tp 1: 같은 종목을 합산해서 조회
+    return read_pages(token, "kt00018", "/api/dostk/acnt",
+                      {"qry_tp": "1", "dmst_stex_tp": "KRX"}, "acnt_evlt_remn_indv_tot")
+
+
+def show_balance(token):
+    total, items = get_balance(token)
     print(f"총 매입 {number(total, 'tot_pur_amt'):,}원"
           f"  총 평가 {number(total, 'tot_evlt_amt'):,}원"
           f"  손익 {number(total, 'tot_evlt_pl'):+,}원")

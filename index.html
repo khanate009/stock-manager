@@ -456,7 +456,7 @@ if (sb) {
 }
 
 // ---- 키움 시세 (이 PC에서 켠 kiwoom.py serve에서 받는다) ----
-const LIVE_URL = 'http://127.0.0.1:8765/price?code=', LIVE_KEY = 'stock-manager-live', LIVE_EVERY = 60000;
+const LIVE_URL = 'http://127.0.0.1:8766/price?code=', LIVE_KEY = 'stock-manager-live', LIVE_EVERY = 60000;
 let liveOn = false, liveBusy = false, liveTimer;
 const liveSay = text => { $('liveStatus').textContent = text; };
 const clock = () => new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });

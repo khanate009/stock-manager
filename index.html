@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>내 주식 관리</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg:#f5f6f4; --card:#fff; --ink:#1b211e; --sub:#5c6660; --line:#dfe4e0;
+  --accent:#1f7a63; --on-accent:#fff; --up:#c9302c; --down:#1f5fc4;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#141816; --card:#1d2320; --ink:#edf1ee; --sub:#a3aea8; --line:#343c38;
+    --accent:#45a88c; --on-accent:#0c1512; --up:#ff7b74; --down:#7fb0ff; }
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 "Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif; }
+main { max-width:1100px; margin:auto; padding:24px 16px 48px; }
+header { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; }
+h1 { font-size:24px; margin:0; } h2 { font-size:17px; margin:0 0 14px; }
+section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-top:16px; }
+.row { display:flex; flex-wrap:wrap; gap:8px; align-items:end; }
+button { font:inherit; font-size:14px; padding:8px 14px; border:1px solid var(--line); border-radius:7px; background:var(--card); color:var(--ink); cursor:pointer; }
+button:hover { border-color:var(--accent); }
+button.primary { background:var(--accent); border-color:var(--accent); color:var(--on-accent); }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+label { font-size:13px; color:var(--sub); display:block; }
+input,select { font:inherit; width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--ink); }
+form { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:12px; align-items:end; }
+dl { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:16px; margin:0; }
+dt { font-size:13px; color:var(--sub); } dd { margin:2px 0 0; font-size:22px; font-weight:700; font-variant-numeric:tabular-nums; }
+.scroll { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; font-size:14px; font-variant-numeric:tabular-nums; }
+th,td { padding:9px 8px; text-align:right; border-bottom:1px solid var(--line); white-space:nowrap; }
+th { color:var(--sub); font-weight:500; } th:first-child,td:first-child { text-align:left; }
+td small { display:block; color:var(--sub); } td input { width:120px; text-align:right; }
+td button { padding:5px 9px; margin-left:4px; }
+.up { color:var(--up); } .down { color:var(--down); }
+.bar { display:grid; grid-template-columns:minmax(80px,160px) 1fr 58px; gap:10px; align-items:center; font-size:14px; padding:5px 0; }
+.bar span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.bar i { display:block; height:14px; min-width:2px; background:var(--accent); border-radius:0 4px 4px 0; }
+.bar span:last-child { text-align:right; font-variant-numeric:tabular-nums; }
+.note { font-size:13px; color:var(--sub); margin:12px 0 0; }
+#msg { min-height:24px; margin:10px 0 0; font-size:14px; }
+dialog { border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); max-width:380px; }
+dialog::backdrop { background:#0008; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>내 주식 관리</h1>
+    <div class="row">
+      <button id="export">백업 저장</button>
+      <button id="import">백업 불러오기</button>
+      <input id="file" type="file" accept=".json,application/json" hidden>
+    </div>
+  </header>
+  <p id="msg" role="status"></p>
+
+  <section>
+    <h2>전체 현황 (원화)</h2>
+    <dl>
+      <div><dt>평가금액</dt><dd id="tValue"></dd></div>
+      <div><dt>매입금액</dt><dd id="tCost"></dd></div>
+      <div><dt>평가손익</dt><dd id="tGain"></dd></div>
+      <div><dt>수익률</dt><dd id="tRate"></dd></div>
+      <div><label for="fx">환율 (1달러당 원)</label><input id="fx" type="number" min="0.01" step="any" placeholder="직접 입력"></div>
+    </dl>
+    <p class="note">미국 주식은 입력한 환율 하나로 환산합니다. 환차손익, 수수료, 세금은 포함하지 않습니다.</p>
+  </section>
+
+  <section>
+    <h2 id="formTitle">종목 추가</h2>
+    <form id="form">
+      <label>시장<select name="market"><option value="KR">국내 (원)</option><option value="US">미국 (달러)</option></select></label>
+      <label>종목명<input name="name" required maxlength="60"></label>
+      <label>종목코드 (선택)<input name="ticker" maxlength="20"></label>
+      <label>수량<input name="qty" type="number" min="0.000001" step="any" required></label>
+      <label>평균 매수가<input name="avg" type="number" min="0.000001" step="any" required></label>
+      <label>현재가<input name="price" type="number" min="0" step="any" required></label>
+      <div class="row"><button class="primary" id="submit">추가</button><button type="button" id="cancel" hidden>취소</button></div>
+    </form>
+  </section>
+
+  <section>
+    <h2>보유 종목</h2>
+    <p id="empty">아직 종목이 없습니다. 위에서 첫 종목을 추가하세요.</p>
+    <div class="scroll" id="tableWrap">
+      <table>
+        <thead><tr><th>종목</th><th>수량</th><th>평균 매수가</th><th>현재가</th><th>평가금액</th><th>평가손익</th><th>수익률</th><th>관리</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="weights">
+    <h2>종목별 비중 (평가금액 기준)</h2>
+    <div id="bars"></div>
+  </section>
+  <p class="note">데이터는 이 브라우저에만 저장됩니다. 브라우저 데이터를 지우면 사라지니 백업을 자주 저장하세요.</p>
+</main>
+
+<dialog id="ask"><p id="askText"></p><form method="dialog" class="row" style="display:flex"><button value="no">취소</button><button class="primary" value="yes" id="askYes"></button></form></dialog>
+
+<script>
+const KEY = 'stock-manager-v1';
+const $ = id => document.getElementById(id);
+const form = $('form');
+let state = { version: 1, fx: null, holdings: [] };
+let editing = null;
+let canSave = true;
+
+// 저장 데이터와 백업 파일을 같은 규칙으로 검사한다.
+function parseState(text) {
+  const d = JSON.parse(text);
+  if (!d || d.version !== 1 || !Array.isArray(d.holdings)) throw new Error('형식 오류');
+  const num = (v, zeroOk) => {
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || (!zeroOk && v === 0)) throw new Error('숫자 오류');
+    return v;
+  };
+  return {
+    version: 1,
+    fx: d.fx == null ? null : num(d.fx),
+    holdings: d.holdings.map(h => {
+      if (!h || !['KR', 'US'].includes(h.market) || typeof h.name !== 'string' || !h.name.trim()) throw new Error('종목 오류');
+      return { market: h.market, name: h.name, ticker: String(h.ticker || ''), qty: num(h.qty), avg: num(h.avg), price: num(h.price, true) };
+    })
+  };
+}
+
+const money = (n, market) => (n < 0 ? '-' : '') + (market === 'US' ? '$' : '₩') +
+  Math.abs(n).toLocaleString('ko-KR', market === 'US' ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 });
+const pct = n => (n > 0 ? '+' : '') + n.toFixed(2) + '%';
+const toKrw = (n, h) => h.market === 'KR' ? n : state.fx ? n * state.fx : null;
+const say = text => { $('msg').textContent = text; };
+
+function signed(el, n, text) {
+  el.textContent = (n > 0 ? '▲ ' : n < 0 ? '▼ ' : '') + text;
+  el.className = n > 0 ? 'up' : n < 0 ? 'down' : '';
+}
+function save() {
+  if (!canSave) return;
+  try { localStorage.setItem(KEY, JSON.stringify(state)); }
+  catch { say('이 브라우저에 저장하지 못했습니다. 백업 저장을 이용하세요.'); }
+}
+function node(tag, text, parent) {
+  const el = document.createElement(tag);
+  if (text != null) el.textContent = text;
+  if (parent) parent.append(el);
+  return el;
+}
+function confirmBox(text, yes) {
+  $('askText').textContent = text; $('askYes').textContent = yes;
+  const box = $('ask'); box.returnValue = 'no'; box.showModal();
+  return new Promise(done => box.addEventListener('close', () => done(box.returnValue === 'yes'), { once: true }));
+}
+
+let cells = new Map();
+function render() {
+  const body = $('rows'); body.replaceChildren(); cells = new Map();
+  for (const h of state.holdings) {
+    const tr = node('tr', null, body);
+    const name = node('td', h.name, tr);
+    node('small', [h.market === 'KR' ? '국내' : '미국', h.ticker].filter(Boolean).join(' · '), name);
+    node('td', h.qty.toLocaleString('ko-KR', { maximumFractionDigits: 6 }), tr);
+    node('td', money(h.avg, h.market), tr);
+    const input = node('input', null, node('td', null, tr));
+    Object.assign(input, { type: 'number', min: '0', step: 'any', value: h.price });
+    input.setAttribute('aria-label', h.name + ' 현재가');
+    input.onchange = () => {
+      if (input.value === '' || !input.checkValidity()) { input.value = h.price; say('현재가는 0 이상의 숫자로 입력하세요.'); return; }
+      h.price = Number(input.value); say(''); save(); recalc();
+    };
+    cells.set(h, { value: node('td', null, tr), gain: node('td', null, tr), rate: node('td', null, tr) });
+    const act = node('td', null, tr);
+    node('button', '수정', act).onclick = () => startEdit(h);
+    node('button', '삭제', act).onclick = async () => {
+      if (!await confirmBox(`${h.name} 종목을 삭제할까요?`, '삭제')) return;
+      state.holdings = state.holdings.filter(x => x !== h);
+      if (editing === h) stopEdit();
+      save(); render(); say('삭제했습니다.');
+    };
+  }
+  $('fx').value = state.fx ?? '';
+  recalc();
+}
+// 입력 중인 칸의 포커스를 지키려고 계산된 값만 갱신한다.
+function recalc() {
+  let value = 0, cost = 0, missingFx = false;
+  for (const h of state.holdings) {
+    const v = h.qty * h.price, c = h.qty * h.avg, cell = cells.get(h);
+    cell.value.textContent = money(v, h.market);
+    signed(cell.gain, v - c, money(v - c, h.market));
+    signed(cell.rate, v - c, pct((v - c) / c * 100));
+    if (toKrw(v, h) == null) missingFx = true;
+    else { value += toKrw(v, h); cost += toKrw(c, h); }
+  }
+  const has = state.holdings.length > 0;
+  $('empty').hidden = has; $('tableWrap').hidden = !has; $('weights').hidden = !has;
+  if (missingFx) {
+    for (const id of ['tValue', 'tCost', 'tGain', 'tRate']) { $(id).textContent = '환율 필요'; $(id).className = ''; }
+  } else {
+    $('tValue').textContent = money(value, 'KR'); $('tCost').textContent = money(cost, 'KR');
+    signed($('tGain'), value - cost, money(value - cost, 'KR'));
+    signed($('tRate'), value - cost, cost ? pct((value - cost) / cost * 100) : '0.00%');
+  }
+  const bars = $('bars'); bars.replaceChildren();
+  if (missingFx) { node('p', '미국 주식 비중을 계산하려면 환율을 입력하세요.', bars); return; }
+  const list = state.holdings.map(h => ({ h, w: value ? toKrw(h.qty * h.price, h) / value * 100 : 0 })).sort((a, b) => b.w - a.w);
+  for (const { h, w } of list) {
+    const row = node('div', null, bars); row.className = 'bar';
+    row.title = `${h.name}: ${money(toKrw(h.qty * h.price, h), 'KR')} (${w.toFixed(1)}%)`;
+    node('span', h.name, row);
+    node('i', null, node('div', null, row)).style.width = w + '%';
+    node('span', w.toFixed(1) + '%', row);
+  }
+}
+function startEdit(h) {
+  editing = h;
+  for (const k of ['market', 'name', 'ticker', 'qty', 'avg', 'price']) form.elements[k].value = h[k];
+  $('formTitle').textContent = '종목 수정'; $('submit').textContent = '저장'; $('cancel').hidden = false;
+  form.elements.name.focus();
+}
+function stopEdit() {
+  editing = null; form.reset();
+  $('formTitle').textContent = '종목 추가'; $('submit').textContent = '추가'; $('cancel').hidden = true;
+}
+$('cancel').onclick = stopEdit;
+form.onsubmit = e => {
+  e.preventDefault();
+  const f = form.elements, name = f.name.value.trim();
+  if (!name) { say('종목명을 입력하세요.'); return; }
+  const h = { market: f.market.value, name, ticker: f.ticker.value.trim().toUpperCase(), qty: Number(f.qty.value), avg: Number(f.avg.value), price: Number(f.price.value) };
+  say(editing ? '수정했습니다.' : '추가했습니다.');
+  if (editing) Object.assign(editing, h); else state.holdings.push(h);
+  stopEdit(); save(); render();
+};
+$('fx').onchange = () => {
+  const el = $('fx');
+  if (!el.checkValidity()) { el.value = state.fx ?? ''; say('환율은 0보다 큰 숫자로 입력하세요.'); return; }
+  state.fx = el.value === '' ? null : Number(el.value); say(''); save(); recalc();
+};
+$('export').onclick = () => {
+  const a = document.createElement('a'), d = new Date();
+  const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
+  a.download = `stock-backup-${day}.json`; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('import').onclick = () => $('file').click();
+$('file').onchange = async () => {
+  const file = $('file').files[0]; $('file').value = '';
+  if (!file) return;
+  let next;
+  try { next = parseState(await file.text()); } catch { say('올바른 백업 파일이 아닙니다. 기존 데이터는 그대로입니다.'); return; }
+  if (!await confirmBox(`현재 데이터를 백업 파일의 ${next.holdings.length}개 종목으로 바꿀까요?`, '바꾸기')) return;
+  state = next; canSave = true; stopEdit(); say('백업을 불러왔습니다.'); save(); render();
+};
+
+try {
+  const saved = localStorage.getItem(KEY);
+  if (saved) state = parseState(saved);
+} catch {
+  canSave = false; // 읽지 못한 기존 데이터를 덮어쓰지 않는다.
+  say('저장된 데이터를 읽지 못했습니다. 기존 데이터를 보호하려고 자동 저장을 껐습니다. 백업을 불러오면 다시 켜집니다.');
+}
+render();
+</script>
+</body>
+</html>

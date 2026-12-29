@@ -61,7 +61,7 @@ let info, current = null;
 async function api(path, body = {}) {
   let r;
   try { r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Page-Key': KEY }, body: JSON.stringify(body) }); }
-  catch { throw new Error('프로그램이 꺼져 있습니다. 검은 창이 열려 있는지 확인하세요. 주문 직후였다면 영웅문에서 주문 여부를 먼저 확인하세요.'); }
+  catch { throw new Error('프로그램에 연결하지 못했습니다. PC와 검은 창이 켜져 있는지 확인하세요. 주문 직후였다면 영웅문에서 주문 여부를 먼저 확인하세요.'); }
   const d = await r.json(); if (!r.ok) throw new Error(d.error); return d;
 }
 function table(box, heads, rows, empty) {

@@ -90,6 +90,10 @@ dialog::backdrop { background:#0008; }
 
   <section>
     <h2>보유 종목</h2>
+    <div class="row" style="align-items:center;margin-bottom:12px">
+      <button id="live"></button>
+      <span class="note" id="liveStatus" role="status" style="margin:0"></span>
+    </div>
     <p id="empty">아직 종목이 없습니다. 위에서 첫 종목을 추가하세요.</p>
     <div class="scroll" id="tableWrap">
       <table>
@@ -195,6 +199,14 @@ async function confirmBox(text, yes) {
   return await openBox($('ask')) === 'yes';
 }
 
+// 키움에서 받은 최근 시세 (종목코드별). 저장하지 않는다.
+const quotes = new Map();
+// 국내 종목의 6자리 코드. 코드가 없거나 형식이 다르면 null
+function liveCode(h) {
+  const m = h.market === 'KR' && /^A?([0-9][0-9A-Z]{5})$/.exec(h.ticker.trim().toUpperCase());
+  return m ? m[1] : null;
+}
+
 let cells = new Map();
 function render() {
   const body = $('rows'); body.replaceChildren(); cells = new Map();
@@ -204,14 +216,14 @@ function render() {
     node('small', [h.market === 'KR' ? '국내' : '미국', h.ticker].filter(Boolean).join(' · '), name);
     node('td', h.qty.toLocaleString('ko-KR', { maximumFractionDigits: 6 }), tr);
     node('td', money(h.avg, h.market), tr);
-    const input = node('input', null, node('td', null, tr));
+    const priceCell = node('td', null, tr), input = node('input', null, priceCell);
     Object.assign(input, { type: 'number', min: '0', step: 'any', value: h.price });
     input.setAttribute('aria-label', h.name + ' 현재가');
     input.onchange = () => {
       if (input.value === '' || !input.checkValidity()) { input.value = h.price; say('현재가는 0 이상의 숫자로 입력하세요.'); return; }
       h.price = Number(input.value); say(''); save(); recalc();
     };
-    cells.set(h, { value: node('td', null, tr), gain: node('td', null, tr), rate: node('td', null, tr) });
+    cells.set(h, { input, source: node('small', null, priceCell), value: node('td', null, tr), gain: node('td', null, tr), rate: node('td', null, tr) });
     const act = node('td', null, tr);
     node('button', '수정', act).onclick = () => startEdit(h);
     node('button', '삭제', act).onclick = async () => {
@@ -230,6 +242,8 @@ function recalc() {
   for (const h of state.holdings) {
     const v = h.qty * h.price, c = h.qty * h.avg, cell = cells.get(h);
     cell.value.textContent = money(v, h.market);
+    const live = quotes.get(liveCode(h));
+    cell.source.textContent = live && live.price === h.price ? `키움 ${live.time} · ${live.name}` : '';
     signed(cell.gain, v - c, money(v - c, h.market));
     signed(cell.rate, v - c, pct((v - c) / c * 100));
     if (toKrw(v, h) == null) missingFx = true;
@@ -326,6 +340,8 @@ addEventListener('storage', e => {
 // ---- 클라우드 동기화 ----
 const cfg = window.SUPABASE_CONFIG || {};
 const sb = cfg.url && cfg.key && window.supabase ? window.supabase.createClient(cfg.url, cfg.key) : null;
+let authKnown;
+const authReady = sb ? new Promise(done => { authKnown = done; }) : null;
 let user = null, running = null, again = false, paused = false, timer;
 const status = text => { $('syncStatus').textContent = text; };
 
@@ -393,7 +409,7 @@ function done() {
 }
 function showUser(next) {
   const changed = user?.id !== next?.id;
-  user = next;
+  user = next; authKnown();
   $('login').hidden = !!user; $('logout').hidden = $('syncNow').hidden = !user;
   $('storeNote').textContent = user
     ? '데이터는 이 브라우저와 클라우드에 저장됩니다. 만일을 위해 백업도 가끔 저장하세요.'
@@ -438,6 +454,71 @@ if (sb) {
   addEventListener('online', queueSync);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) queueSync(); });
 }
+
+// ---- 키움 시세 (이 PC에서 켠 kiwoom.py serve에서 받는다) ----
+const LIVE_URL = 'http://127.0.0.1:8765/price?code=', LIVE_KEY = 'stock-manager-live', LIVE_EVERY = 60000;
+let liveOn = false, liveBusy = false, liveTimer;
+const liveSay = text => { $('liveStatus').textContent = text; };
+const clock = () => new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+
+async function refreshLive() {
+  clearTimeout(liveTimer);
+  if (!liveOn || liveBusy || document.hidden) return;
+  liveBusy = true;
+  try { await updatePrices(); }
+  catch (e) { console.error(e); if (liveOn) liveSay('시세를 갱신하지 못했습니다. 잠시 뒤 다시 시도합니다.'); }
+  finally {
+    liveBusy = false;
+    if (liveOn) { clearTimeout(liveTimer); liveTimer = setTimeout(refreshLive, LIVE_EVERY); }
+  }
+}
+async function updatePrices() {
+  const kr = state.holdings.filter(h => h.market === 'KR'), skipped = kr.filter(h => !liveCode(h)).length;
+  const codes = [...new Set(kr.map(liveCode).filter(Boolean))], got = new Map();
+  const skipNote = skipped ? ` 종목코드 6자리가 없는 국내 종목 ${skipped}개는 제외했습니다.` : '';
+  if (!codes.length) { liveSay(kr.length ? '국내 종목에 종목코드 6자리를 입력하면 시세를 가져옵니다.' : '국내 종목을 추가하면 시세를 가져옵니다.'); return; }
+  let failed = '';
+  for (const [i, code] of codes.entries()) {
+    liveSay(`시세 가져오는 중… (${i + 1}/${codes.length})`);
+    let res, body;
+    try {
+      res = await fetch(LIVE_URL + code, { signal: AbortSignal.timeout(60000) });
+      body = await res.json();
+    } catch {
+      failed = '이 PC의 시세 프로그램에 연결하지 못했습니다. 프로그램이 켜져 있는지, 브라우저에서 로컬 네트워크 접근을 허용했는지 확인하세요.';
+      break;
+    }
+    if (!liveOn) return;
+    if (res.ok && typeof body.price === 'number' && body.price > 0) got.set(code, { price: body.price, name: String(body.name), time: clock() });
+    else failed = `${code}: ${body.error || '시세를 받지 못했습니다.'}`;
+  }
+  // 다른 기기의 변경을 먼저 받아야 시세 갱신 때문에 충돌이 생기지 않는다.
+  if (got.size && sb) { await authReady; if (user) await runSync(); }
+  if (!liveOn) return;
+  let changed = false;
+  for (const h of state.holdings) {
+    const quote = got.get(liveCode(h)), input = cells.get(h).input;
+    if (!quote || input === document.activeElement) continue; // 직접 입력 중인 칸은 건드리지 않는다.
+    quotes.set(liveCode(h), quote);
+    if (h.price !== quote.price) { h.price = quote.price; input.value = quote.price; changed = true; }
+  }
+  if (changed) save();
+  recalc();
+  liveSay((failed || `키움 시세 갱신됨 (${clock()}). 1분마다 갱신합니다.`) + skipNote);
+}
+function setLive(on) {
+  liveOn = on;
+  try { on ? localStorage.setItem(LIVE_KEY, '1') : localStorage.removeItem(LIVE_KEY); } catch {}
+  $('live').textContent = on ? '키움 시세 끄기' : '키움 시세 켜기';
+  clearTimeout(liveTimer);
+  liveSay(on ? '' : '시세 프로그램을 켠 PC에서 국내 종목의 현재가를 자동으로 갱신합니다.');
+  if (on) refreshLive();
+}
+$('live').onclick = () => setLive(!liveOn);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshLive(); });
+let liveSaved = false;
+try { liveSaved = localStorage.getItem(LIVE_KEY) === '1'; } catch {}
+setLive(liveSaved);
 </script>
 </body>
 </html>

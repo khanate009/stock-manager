@@ -2,28 +2,26 @@
 
 python trade.py                  모의투자 (기본)
 python trade.py --real           실전. 실제 돈으로 주문한다
-  --remote                       내 다른 기기에서도 접속 (Tailscale 필요)
-  --setpin                       다른 기기용 접속 비밀번호 바꾸기
+  --cloud                        Vercel 웹사이트에서도 주문 (Supabase 사용)
+  --setpin                       웹사이트용 주문 비밀번호 바꾸기
   --max-order 1000000            매수 1회 한도(원)
   --max-day 3000000              하루 매수 합계 한도(원)
 
 모의투자 키는 .env.mock, 실전 키는 .env에 저장한다. 두 키는 서로 다르다.
 """
 import argparse
-import getpass
-import hashlib
 import json
 import secrets
-import shutil
-import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import webbrowser
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import cloud
 import kiwoom
 from kiwoom import KiwoomError, Rejected, field, number
 
@@ -31,8 +29,6 @@ HERE = Path(__file__).resolve().parent
 KST = timezone(timedelta(hours=9))
 ACCOUNT, INFO, ORDER = "/api/dostk/acnt", "/api/dostk/stkinfo", "/api/dostk/ordr"
 PREVIEW_SECONDS = 60
-PIN_FILE = HERE / ".env.pin"
-SESSION_SECONDS = 12 * 3600
 UNKNOWN = ("주문 결과를 확인하지 못했습니다. 주문이 들어갔을 수 있으니 다시 누르지 말고, "
            "새로고침해서 미체결과 잔고를 보거나 영웅문에서 먼저 확인하세요.")
 
@@ -201,92 +197,7 @@ def whole(value, label):
     return value
 
 
-def tailscale():
-    found = shutil.which("tailscale") or r"C:\Program Files\Tailscale\tailscale.exe"
-    if not Path(found).exists():
-        raise KiwoomError("Tailscale이 설치되어 있지 않습니다. https://tailscale.com/download 에서 설치하고 로그인하세요.")
-    return found
-
-
-def open_remote(port):
-    """같은 Tailscale 계정의 기기에만 이 화면을 연결하고, 접속 주소를 돌려준다."""
-    exe = tailscale()
-    try:
-        out = subprocess.run([exe, "status", "--json"], capture_output=True, timeout=20).stdout
-        me = json.loads(out)
-        name = me["Self"]["DNSName"].rstrip(".").lower()
-        if me.get("BackendState") != "Running" or not name:
-            raise ValueError
-    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
-        raise KiwoomError("Tailscale에 로그인되어 있지 않습니다. Tailscale을 열어 로그인한 뒤 다시 실행하세요.") from None
-    print("다른 기기 연결을 준비합니다. 링크가 나오면 브라우저에서 열어 허용(Enable)하세요.")
-    if subprocess.run([exe, "serve", "--bg", str(port)]).returncode != 0:
-        raise KiwoomError("Tailscale 연결을 켜지 못했습니다. 위에 링크가 있으면 열어서 허용한 뒤, "
-                          "start-remote.bat을 관리자 권한으로 다시 실행하세요. 계속 안 되면 화면을 Claude에게 보여주세요.")
-    return name
-
-
-def pin_hash(pin, salt):
-    return hashlib.pbkdf2_hmac("sha256", pin.encode(), bytes.fromhex(salt), 600_000).hex()
-
-
-def set_pin():
-    print("다른 기기에서 접속할 때 쓸 비밀번호를 정합니다. 입력해도 화면에는 보이지 않습니다.")
-    pin = getpass.getpass("비밀번호 (8자 이상): ")
-    if len(pin) < 8:
-        raise KiwoomError("비밀번호가 8자보다 짧습니다. 저장하지 않았습니다.")
-    if getpass.getpass("한 번 더: ") != pin:
-        raise KiwoomError("두 비밀번호가 다릅니다. 저장하지 않았습니다.")
-    salt = secrets.token_hex(16)
-    PIN_FILE.write_text(f"{salt}:{pin_hash(pin, salt)}", encoding="utf-8")
-
-
-class Gate:
-    """다른 기기의 로그인. 5번 틀리면 10분 동안 잠근다."""
-
-    def __init__(self):
-        self.salt, self.hash = PIN_FILE.read_text(encoding="utf-8").strip().split(":")
-        self.lock, self.fails, self.locked_until, self.sessions = threading.Lock(), 0, 0, {}
-
-    def login(self, pin):
-        with self.lock:
-            if time.time() < self.locked_until:
-                raise KiwoomError("여러 번 틀려서 잠겼습니다. 10분 뒤 다시 시도하세요.")
-            if not secrets.compare_digest(pin_hash(pin, self.salt), self.hash):
-                self.fails += 1
-                if self.fails >= 5:
-                    self.fails, self.locked_until = 0, time.time() + 600
-                raise KiwoomError("비밀번호가 맞지 않습니다.")
-            self.fails = 0
-            session = secrets.token_urlsafe(32)
-            self.sessions[session] = time.time() + SESSION_SECONDS
-            return session
-
-    def allows(self, cookies):
-        for part in (cookies or "").split(";"):
-            name, _, value = part.strip().partition("=")
-            if name == "trade" and self.sessions.get(value, 0) > time.time():
-                return True
-        return False
-
-
-LOGIN_PAGE = """<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>키움 주문 로그인</title>
-<style>:root{color-scheme:light dark}body{font:17px/1.5 system-ui,sans-serif;max-width:340px;margin:18vh auto;padding:0 20px}
-input,button{font:inherit;width:100%;padding:12px;margin-top:12px;box-sizing:border-box}p{min-height:26px}</style></head>
-<body><h1 style="font-size:22px">키움 주문</h1><form><label>접속 비밀번호
-<input type="password" autocomplete="current-password" required autofocus></label><button>로그인</button><p role="alert"></p></form>
-<script>document.querySelector('form').onsubmit=async e=>{e.preventDefault();const p=document.querySelector('p'),b=document.querySelector('button');
-b.disabled=true;p.textContent='확인 중…';try{const r=await fetch('/login',{method:'POST',headers:{'Content-Type':'application/json'},
-body:JSON.stringify({pin:document.querySelector('input').value})});if(r.ok){location.reload();return}p.textContent=(await r.json()).error}
-catch{p.textContent='PC에 연결하지 못했습니다.'}b.disabled=false}</script></body></html>"""
-
-
-def make_handler(trader, port, remote=None, gate=None):
-    page_key = secrets.token_urlsafe(24)
-    page = (HERE / "trade.html").read_text(encoding="utf-8").replace("__PAGE_KEY__", page_key)
-    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-
+def make_routes(trader):
     def info(_):
         return {"real": trader.real, "maxOrder": trader.max_order, "maxDay": trader.max_day,
                 "today": trader.bought_today()}
@@ -296,19 +207,23 @@ def make_handler(trader, port, remote=None, gate=None):
         check_code(code)
         return trader.quote(code)
 
-    routes = {
-        "/api/info": info, "/api/quote": quote,
-        "/api/balance": lambda _: trader.balance(), "/api/cash": lambda _: {"cash": trader.cash()},
-        "/api/orders": lambda _: {"items": trader.open_orders()},
-        "/api/preview": trader.preview, "/api/preview-cancel": lambda a: trader.preview_cancel(a.get("no")),
-        "/api/confirm": lambda a: trader.confirm(str(a.get("id"))),
+    return {
+        "info": info, "quote": quote,
+        "balance": lambda _: trader.balance(), "cash": lambda _: {"cash": trader.cash()},
+        "orders": lambda _: {"items": trader.open_orders()},
+        "preview": trader.preview, "preview-cancel": lambda ask: trader.preview_cancel(ask.get("no")),
+        "confirm": lambda ask: trader.confirm(str(ask.get("id"))),
     }
 
+
+def make_handler(routes, port):
+    page_key = secrets.token_urlsafe(24)
+    page = (HERE / "trade.html").read_text(encoding="utf-8").replace("__PAGE_KEY__", page_key)
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+
     class Handler(BaseHTTPRequestHandler):
-        def send(self, status, body, kind, cookie=None):
+        def send(self, status, body, kind):
             self.send_response(status)
-            if cookie:
-                self.send_header("Set-Cookie", cookie)
             for name, value in {
                 "Content-Type": f"{kind}; charset=utf-8", "Content-Length": str(len(body)),
                 "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
@@ -321,57 +236,28 @@ def make_handler(trader, port, remote=None, gate=None):
         def reply(self, status, data):
             self.send(status, json.dumps(data, ensure_ascii=False).encode(), "application/json")
 
-        def access(self):
-            """ok: 사용 가능, login: 비밀번호 필요, no: 거부"""
-            host = (self.headers.get("Host") or "").lower()
-            if host in hosts:
-                return "ok"
-            # Funnel은 인터넷 전체에 공개하는 기능이라, 실수로 켜져 있어도 받지 않는다.
-            if not remote or host != remote or self.headers.get("Tailscale-Funnel-Request"):
-                return "no"
-            return "ok" if gate.allows(self.headers.get("Cookie")) else "login"
-
         def do_GET(self):
-            access = self.access()
-            if access == "no":
+            if self.headers.get("Host") not in hosts:
                 return self.reply(403, {"error": "허용되지 않은 접속입니다."})
-            if access == "login":
-                return self.send(200, LOGIN_PAGE.encode(), "text/html")
             if self.path != "/":
                 return self.reply(404, {"error": "없는 주소입니다."})
             self.send(200, page.encode(), "text/html")
 
-        def read_json(self):
-            size = int(self.headers.get("Content-Length") or 0)
-            data = json.loads(self.rfile.read(size)) if 0 < size <= 10000 else {}
-            if not isinstance(data, dict):
-                raise ValueError
-            return data
-
         def do_POST(self):
-            access = self.access()
-            if access == "no":
-                return self.reply(403, {"error": "허용되지 않은 접속입니다."})
-            try:
-                ask = self.read_json()
-            except ValueError:
-                return self.reply(400, {"error": "잘못된 요청입니다."})
-            if access == "login":
-                if self.path != "/login":
-                    return self.reply(403, {"error": "로그인이 끝났습니다. 페이지를 새로고침하세요."})
-                try:
-                    session = gate.login(str(ask.get("pin", "")))
-                except KiwoomError as error:
-                    return self.reply(400, {"error": str(error)})
-                return self.send(200, b"{}", "application/json",
-                                 f"trade={session}; Path=/; Max-Age={SESSION_SECONDS}; HttpOnly; Secure; SameSite=Strict")
-            # 다른 웹사이트가 몰래 주문을 보내지 못하게 페이지 열쇠도 확인한다.
+            # 다른 웹사이트가 몰래 주문을 보내지 못하게 주소와 페이지 열쇠를 함께 확인한다.
             key = self.headers.get("X-Page-Key", "")
-            if not secrets.compare_digest(key.encode(), page_key.encode()):
+            if self.headers.get("Host") not in hosts or not secrets.compare_digest(key.encode(), page_key.encode()):
                 return self.reply(403, {"error": "페이지가 오래되었습니다. 새로고침하세요."})
-            route = routes.get(self.path)
+            route = routes.get(self.path.removeprefix("/api/"))
             if not route:
                 return self.reply(404, {"error": "없는 주소입니다."})
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+                ask = json.loads(self.rfile.read(size)) if 0 < size <= 10000 else {}
+                if not isinstance(ask, dict):
+                    raise ValueError
+            except ValueError:
+                return self.reply(400, {"error": "잘못된 요청입니다."})
             try:
                 self.reply(200, route(ask))
             except KiwoomError as error:
@@ -392,7 +278,7 @@ def main():
     parser.add_argument("--max-order", type=int, default=1_000_000)
     parser.add_argument("--max-day", type=int, default=3_000_000)
     parser.add_argument("--setkey", action="store_true", help="키 다시 입력")
-    parser.add_argument("--remote", action="store_true")
+    parser.add_argument("--cloud", action="store_true")
     parser.add_argument("--setpin", action="store_true")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
@@ -411,17 +297,21 @@ def main():
             keys = kiwoom.ask_keys()
         trader = Trader(args.real, args.max_order, args.max_day, keys)
         trader.ready()
-        remote = gate = None
-        if args.remote:
-            if args.setpin or not PIN_FILE.exists():
-                set_pin()
-            gate = Gate()
-            remote = open_remote(args.port)
+        routes, worker = make_routes(trader), None
+        if args.cloud:
+            supabase = cloud.Supabase()
+            supabase.login()
+            if args.setpin or not cloud.PIN_FILE.exists():
+                cloud.set_pin()
+            worker = cloud.Worker(trader, routes, supabase)
         # 윈도우에서는 이 값이 켜져 있으면 같은 포트로 두 번 실행된다.
         ThreadingHTTPServer.allow_reuse_address = sys.platform != "win32"
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(trader, args.port, remote, gate))
+        server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(routes, args.port))
     except KiwoomError as error:
         print(error)
+        return 1
+    except urllib.error.URLError as error:
+        print(f"웹사이트(Supabase)에 연결하지 못했습니다. ({error})")
         return 1
     except OSError:
         print("이미 실행 중인 것 같습니다. 다른 검은 창을 닫고 다시 실행하세요.")
@@ -430,8 +320,9 @@ def main():
         return 1
     url = f"http://127.0.0.1:{args.port}/"
     print(f"연결 성공. 브라우저에서 {url} 이 열립니다.\n이 창을 닫으면 주문 화면도 꺼집니다.")
-    if remote:
-        print(f"\n다른 기기에서는 Tailscale을 켜고 이 주소를 여세요: https://{remote}/\n")
+    if worker:
+        threading.Thread(target=worker.run, daemon=True).start()
+        print("웹사이트에서도 주문할 수 있습니다: https://stock-manager-roan-nine.vercel.app/trade.html")
     webbrowser.open(url)
     try:
         server.serve_forever()

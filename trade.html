@@ -32,7 +32,7 @@ dl { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin:0 0 12px
 <body>
 <div id="mode">연결 확인 중…</div>
 <main>
-  <div class="row between"><h1>키움 주문</h1><button id="refresh">새로고침</button></div>
+  <div class="row between"><h1>키움 주문</h1><div class="row"><a href="./" id="home" hidden>내 주식 관리</a><button id="refresh">새로고침</button></div></div>
   <p id="msg" role="status"></p>
   <section>
     <h2>주문</h2>
@@ -51,18 +51,73 @@ dl { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin:0 0 12px
 </main>
 <dialog id="box">
   <h2 id="boxTitle"></h2><dl id="boxInfo"></dl><p id="warn"></p>
-  <form method="dialog" class="row"><button value="no" autofocus>돌아가기</button><button id="go" value="yes"></button></form>
+  <label id="pinBox" hidden>주문 비밀번호<input id="pin" type="password" autocomplete="off" style="width:100%"></label>
+  <form method="dialog" class="row" style="margin-top:14px"><button value="no" autofocus>돌아가기</button><button id="go" value="yes"></button></form>
 </dialog>
 <script>
 const KEY = '__PAGE_KEY__', $ = id => document.getElementById(id);
 const won = n => n.toLocaleString('ko-KR') + '원', sign = n => (n > 0 ? '+' : '') + n.toLocaleString('ko-KR');
 const say = t => { $('msg').textContent = t; };
 let info, current = null;
-async function api(path, body = {}) {
+// PC 프로그램이 연 화면이면 직접 연결하고, 웹사이트에서 연 화면이면 Supabase를 거친다.
+const CLOUD = KEY.startsWith('__'), PIN_ROUNDS = 600000;
+let sb;
+const api = (action, body = {}) => CLOUD ? cloudApi(action, body) : localApi(action, body);
+async function localApi(action, body) {
   let r;
-  try { r = await fetch('/api/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Page-Key': KEY }, body: JSON.stringify(body) }); }
-  catch { throw new Error('프로그램에 연결하지 못했습니다. PC와 검은 창이 켜져 있는지 확인하세요. 주문 직후였다면 영웅문에서 주문 여부를 먼저 확인하세요.'); }
+  try { r = await fetch('/api/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Page-Key': KEY }, body: JSON.stringify(body) }); }
+  catch { throw new Error('프로그램에 연결하지 못했습니다. 검은 창이 켜져 있는지 확인하세요. 주문 직후였다면 영웅문에서 주문 여부를 먼저 확인하세요.'); }
   const d = await r.json(); if (!r.ok) throw new Error(d.error); return d;
+}
+const pause = ms => new Promise(done => setTimeout(done, ms));
+async function cloudApi(action, body) {
+  const box = () => sb.from('trade_requests'), sending = action === 'confirm';
+  const id = crypto.randomUUID();
+  const made = await box().insert({ id, action, body });
+  // 응답만 끊겼을 수도 있으니, 주문이면 아래에서 요청이 남아 있는지 확인한다.
+  if (made.error && !sending) throw new Error('인터넷 연결이나 로그인을 확인하고 새로고침하세요.');
+  const picked = Date.now() + 15000, end = Date.now() + 90000;
+  while (Date.now() < end) {
+    await pause(700);
+    const { data, error } = await box().select('status,result').eq('id', id).maybeSingle();
+    if (error) continue;
+    if (data?.status === 'done' || data?.status === 'error') {
+      await box().delete().eq('id', id);
+      if (data.status === 'error') throw new Error(data.result.error);
+      return data.result;
+    }
+    if (!data && made.error) throw new Error('요청을 보내지 못했습니다. 주문은 들어가지 않았습니다.');
+    if (Date.now() > picked && data?.status === 'pending') {
+      // PC가 아직 가져가지 않은 요청을 지우면 나중에 실행되지 않는다.
+      const gone = await box().delete().eq('id', id).eq('status', 'pending').select('id');
+      if (gone.data?.length) throw new Error('PC의 주문 프로그램이 응답하지 않습니다. PC와 검은 창이 켜져 있는지 확인하세요.' + (sending ? ' 이 주문은 보내지 않았습니다.' : ''));
+    }
+  }
+  throw new Error(sending ? '주문 결과를 확인하지 못했습니다. 주문이 들어갔을 수 있으니 다시 누르지 말고 영웅문에서 먼저 확인하세요.' : 'PC의 응답이 너무 늦습니다. 잠시 뒤 새로고침하세요.');
+}
+const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+const orderText = o => ['id', 'side', 'kind', 'code', 'qty', 'price', 'original'].map(k => o[k] ?? '').join('|');
+// 비밀번호는 보내지 않고, 화면에서 확인한 주문 내용에 비밀번호로 서명한 값만 보낸다.
+async function signOrder(order, pin) {
+  const enc = new TextEncoder(), salt = Uint8Array.from(info.salt.match(/../g), h => parseInt(h, 16));
+  const base = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PIN_ROUNDS }, base, 256);
+  const key = await crypto.subtle.importKey('raw', bits, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, enc.encode(orderText(order))));
+}
+const script = src => new Promise((done, fail) => { const s = document.createElement('script'); s.src = src; s.onload = done; s.onerror = fail; document.head.append(s); });
+async function start() {
+  if (CLOUD) {
+    $('home').hidden = false;
+    try { await script('config.js'); await script('vendor/supabase-2.121.0.js'); }
+    catch { throw new Error('페이지를 다 불러오지 못했습니다. 새로고침하세요.'); }
+    const cfg = window.SUPABASE_CONFIG || {};
+    if (!cfg.url || !cfg.key) { $('mode').textContent = '연결 안 됨'; throw new Error('아직 Supabase가 연결되지 않았습니다.'); }
+    sb = window.supabase.createClient(cfg.url, cfg.key);
+    const { data } = await sb.auth.getSession();
+    if (!data.session) { $('mode').textContent = '로그인 필요'; throw new Error('"내 주식 관리"에서 먼저 로그인하세요.'); }
+  }
+  await load();
 }
 function table(box, heads, rows, empty) {
   box.replaceChildren();
@@ -77,22 +132,25 @@ async function run(b, act) { b.disabled = true; try { await act(); } catch (e) {
 function named(o) { const s = document.createElement('span'), m = document.createElement('small'); s.textContent = o.name; m.textContent = o.code; s.append(m); return s; }
 
 async function load() {
-  info = await api('info');
+  if (CLOUD && !sb) return start();
+  if (!info) $('mode').textContent = 'PC에 연결 중…';
+  try { info = await api('info'); }
+  catch (e) { if (!info) $('mode').textContent = 'PC에 연결되지 않음'; throw e; }
   $('mode').textContent = info.real ? '실전투자: 실제 돈으로 주문됩니다' : '모의투자: 가상 돈으로 연습 중입니다';
   $('mode').className = info.real ? 'real' : '';
   const limits = `매수 한도: 1회 ${won(info.maxOrder)}, 하루 ${won(info.maxDay)} (오늘 ${won(info.today)} 사용)`;
   $('limits').textContent = limits;
   const fail = []; const part = async (box, act) => { try { await act(); } catch (e) { $(box).textContent = '불러오지 못했습니다.'; fail.push(e.message); } };
-  await part('orders', async () => {
+  await Promise.all([part('orders', async () => {
     const { items } = await api('orders');
     table($('orders'), ['종목', '구분', '주문가', '주문', '미체결', ''], items.map(o => [named(o), o.side, o.price ? won(o.price) : '시장가', o.qty + '주', o.left + '주', button('취소', async () => ask(await api('preview-cancel', { no: o.no })))]), '미체결 주문이 없습니다.');
-  });
-  await part('holdings', async () => {
+  }),
+  part('holdings', async () => {
     const b = await api('balance');
     $('sum').textContent = `평가 ${won(b.value)} · 매입 ${won(b.bought)} · 손익 ${sign(b.gain)}원`;
     table($('holdings'), ['종목', '보유', '평균 매수가', '현재가', '손익', '수익률', ''], b.items.map(h => [named(h), h.qty + '주', won(h.avg), won(h.price), [sign(h.gain) + '원', h.gain], [sign(h.rate) + '%', h.gain], button('선택', async () => { $('code').value = h.code; await find(); $('qty').value = h.sellable; scrollTo(0, 0); })]), '보유 종목이 없습니다.');
-  });
-  await part('limits', async () => { const { cash } = await api('cash'); $('limits').textContent = `주문 가능 금액 ${won(cash)} · ${limits}`; });
+  }),
+  part('limits', async () => { const { cash } = await api('cash'); $('limits').textContent = `주문 가능 금액 ${won(cash)} · ${limits}`; })]);
   if (fail.length) say([...new Set(fail)].join('\n'));
 }
 async function find() {
@@ -111,14 +169,17 @@ async function ask(o) {
   $('boxInfo').replaceChildren(...rows.flatMap(([a, b]) => { const t = document.createElement('dt'), d = document.createElement('dd'); t.textContent = a; d.textContent = b; return [t, d]; }));
   $('warn').textContent = o.warnings.join('\n');
   $('go').textContent = o.side === 'cancel' ? '이 주문 취소하기' : `${what} 주문 보내기`; $('go').className = o.side === 'sell' ? 'sell' : 'buy';
+  $('pin').value = ''; $('pinBox').hidden = !CLOUD;
   $('box').returnValue = 'no'; $('box').showModal();
   await new Promise(done => $('box').addEventListener('close', done, { once: true }));
   if ($('box').returnValue !== 'yes') { say('주문을 보내지 않았습니다.'); return; }
+  const pin = $('pin').value; $('pin').value = '';
+  if (CLOUD && !pin) { say('주문 비밀번호를 입력하지 않아 주문을 보내지 않았습니다.'); return; }
   say('주문을 보내는 중…');
   let text;
-  try { const r = await api('confirm', { id: o.id }); text = `${what} 접수됨 (주문번호 ${r.no || '없음'}). 접수는 체결과 다릅니다. 미체결과 잔고를 확인하세요.`; }
+  try { const r = await api('confirm', CLOUD ? { id: o.id, sign: await signOrder(o, pin) } : { id: o.id }); text = `${what} 접수됨 (주문번호 ${r.no || '없음'}). 접수는 체결과 다릅니다. 미체결과 잔고를 확인하세요.`; }
   catch (e) { text = e.message; }
-  say(text); await load(); say(text);
+  say(text); await load().catch(() => {}); say(text);
 }
 $('find').onsubmit = e => { e.preventDefault(); run(e.submitter || $('find').querySelector('button'), find); };
 $('code').oninput = () => { current = null; $('order').hidden = true; $('quote').textContent = ''; };
@@ -129,7 +190,7 @@ for (const b of document.querySelectorAll('[data-side]')) b.onclick = () => run(
   say(''); await ask(o);
 });
 $('refresh').onclick = () => run($('refresh'), async () => { say(''); await load(); });
-load().catch(e => say(e.message));
+start().catch(e => say(e.message));
 </script>
 </body>
 </html>

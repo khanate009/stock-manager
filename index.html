@@ -52,11 +52,15 @@ dialog::backdrop { background:#0008; }
   <header>
     <h1>내 주식 관리</h1>
     <div class="row">
+      <button id="login" hidden>로그인</button>
+      <button id="syncNow" hidden>지금 동기화</button>
+      <button id="logout" hidden>로그아웃</button>
       <button id="export">백업 저장</button>
       <button id="import">백업 불러오기</button>
       <input id="file" type="file" accept=".json,application/json" hidden>
     </div>
   </header>
+  <p class="note" id="syncStatus" role="status"></p>
   <p id="msg" role="status"></p>
 
   <section>
@@ -99,10 +103,34 @@ dialog::backdrop { background:#0008; }
     <h2>종목별 비중 (평가금액 기준)</h2>
     <div id="bars"></div>
   </section>
-  <p class="note">데이터는 이 브라우저에만 저장됩니다. 브라우저 데이터를 지우면 사라지니 백업을 자주 저장하세요.</p>
+  <p class="note" id="storeNote">데이터는 이 브라우저에만 저장됩니다. 브라우저 데이터를 지우면 사라지니 백업을 자주 저장하세요.</p>
 </main>
 
 <dialog id="ask"><p id="askText"></p><form method="dialog" class="row" style="display:flex"><button value="no">취소</button><button class="primary" value="yes" id="askYes"></button></form></dialog>
+
+<dialog id="loginBox">
+  <h2>로그인</h2>
+  <form id="loginForm" style="grid-template-columns:1fr">
+    <label>이메일<input name="email" type="email" autocomplete="username" required></label>
+    <label>비밀번호<input name="password" type="password" autocomplete="current-password" required></label>
+    <p class="note" id="loginMsg" role="alert" style="margin:0"></p>
+    <div class="row"><button class="primary" id="loginGo">로그인</button><button type="button" id="loginCancel">취소</button></div>
+  </form>
+</dialog>
+
+<dialog id="conflict">
+  <h2>어느 데이터를 사용할까요?</h2>
+  <p>이 기기와 클라우드의 데이터가 서로 다릅니다. 선택하지 않은 쪽은 백업 파일로 내려받습니다.</p>
+  <p id="conflictInfo"></p>
+  <form method="dialog" style="grid-template-columns:1fr">
+    <button value="local">이 기기 데이터 사용</button>
+    <button value="cloud">클라우드 데이터 사용</button>
+    <button value="later">나중에 결정</button>
+  </form>
+</dialog>
+
+<script src="config.js"></script>
+<script src="vendor/supabase-2.121.0.js"></script>
 
 <script>
 const KEY = 'stock-manager-v1';
@@ -111,6 +139,8 @@ const form = $('form');
 let state = { version: 1, fx: null, holdings: [] };
 let editing = null;
 let canSave = true;
+// 마지막으로 맞춘 클라우드 버전(rev)과, 그 뒤 이 기기에서 바뀐 내용이 있는지(dirty)
+let sync = { userId: null, rev: 0, dirty: false };
 
 // 저장 데이터와 백업 파일을 같은 규칙으로 검사한다.
 function parseState(text) {
@@ -141,8 +171,13 @@ function signed(el, n, text) {
   el.className = n > 0 ? 'up' : n < 0 ? 'down' : '';
 }
 function save() {
+  sync.dirty = true;
+  store();
+  queueSync();
+}
+function store() {
   if (!canSave) return;
-  try { localStorage.setItem(KEY, JSON.stringify(state)); }
+  try { localStorage.setItem(KEY, JSON.stringify({ ...state, sync })); }
   catch { say('이 브라우저에 저장하지 못했습니다. 백업 저장을 이용하세요.'); }
 }
 function node(tag, text, parent) {
@@ -151,10 +186,13 @@ function node(tag, text, parent) {
   if (parent) parent.append(el);
   return el;
 }
-function confirmBox(text, yes) {
+function openBox(box) {
+  box.returnValue = ''; box.showModal();
+  return new Promise(done => box.addEventListener('close', () => done(box.returnValue), { once: true }));
+}
+async function confirmBox(text, yes) {
   $('askText').textContent = text; $('askYes').textContent = yes;
-  const box = $('ask'); box.returnValue = 'no'; box.showModal();
-  return new Promise(done => box.addEventListener('close', () => done(box.returnValue === 'yes'), { once: true }));
+  return await openBox($('ask')) === 'yes';
 }
 
 let cells = new Map();
@@ -242,13 +280,14 @@ $('fx').onchange = () => {
   if (!el.checkValidity()) { el.value = state.fx ?? ''; say('환율은 0보다 큰 숫자로 입력하세요.'); return; }
   state.fx = el.value === '' ? null : Number(el.value); say(''); save(); recalc();
 };
-$('export').onclick = () => {
+function download(data, label) {
   const a = document.createElement('a'), d = new Date();
   const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' }));
-  a.download = `stock-backup-${day}.json`; a.click();
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  a.download = `stock-${label}-${day}.json`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-};
+}
+$('export').onclick = () => download(state, 'backup');
 $('import').onclick = () => $('file').click();
 $('file').onchange = async () => {
   const file = $('file').files[0]; $('file').value = '';
@@ -259,14 +298,146 @@ $('file').onchange = async () => {
   state = next; canSave = true; stopEdit(); say('백업을 불러왔습니다.'); save(); render();
 };
 
-try {
+function loadLocal() {
   const saved = localStorage.getItem(KEY);
-  if (saved) state = parseState(saved);
-} catch {
+  if (!saved) return;
+  state = parseState(saved);
+  const m = JSON.parse(saved).sync;
+  sync = m && typeof m.userId === 'string' && Number.isInteger(m.rev)
+    ? { userId: m.userId, rev: m.rev, dirty: m.dirty !== false } : { userId: null, rev: 0, dirty: true };
+}
+try { loadLocal(); } catch {
   canSave = false; // 읽지 못한 기존 데이터를 덮어쓰지 않는다.
   say('저장된 데이터를 읽지 못했습니다. 기존 데이터를 보호하려고 자동 저장을 껐습니다. 백업을 불러오면 다시 켜집니다.');
 }
 render();
+
+// 입력이나 확인 중에는 화면의 데이터를 바꾸지 않는다.
+const isBusy = () => editing || $('ask').open || $('rows').contains(document.activeElement) || document.activeElement === $('fx');
+
+// 같은 브라우저의 다른 탭에서 저장하면 이 탭도 맞춘다.
+addEventListener('storage', e => {
+  if (e.key !== KEY || !canSave || isBusy()) return;
+  if (!e.newValue) { state = { version: 1, fx: null, holdings: [] }; sync = { userId: null, rev: 0, dirty: false }; }
+  else try { loadLocal(); } catch { return; }
+  render();
+});
+
+// ---- 클라우드 동기화 ----
+const cfg = window.SUPABASE_CONFIG || {};
+const sb = cfg.url && cfg.key && window.supabase ? window.supabase.createClient(cfg.url, cfg.key) : null;
+let user = null, running = null, again = false, paused = false, timer;
+const status = text => { $('syncStatus').textContent = text; };
+
+function queueSync() {
+  if (!user) return;
+  clearTimeout(timer);
+  timer = setTimeout(runSync, 800);
+}
+function runSync() {
+  if (running) { again = true; return running; }
+  running = (async () => {
+    try {
+      do { again = false; if (user && !paused) await syncOnce(); } while (again);
+    } catch (e) {
+      console.error(e);
+      if (user) status('동기화하지 못했습니다. 변경 내용은 이 기기에 저장되어 있습니다. 인터넷 연결을 확인하고 "지금 동기화"를 누르세요.');
+    } finally { running = null; }
+  })();
+  return running;
+}
+async function syncOnce() {
+  if (!canSave) { status('이 기기에 저장된 데이터를 읽지 못해 동기화를 멈췄습니다.'); return; }
+  const uid = user.id;
+  status('동기화 중…');
+  const { data: row, error } = await sb.from('portfolios').select('data,rev').eq('user_id', uid).maybeSingle();
+  if (error) throw error;
+  if (user?.id !== uid) return;
+  // 이 계정과 처음 맞추는 기기라면, 이미 입력된 내용만 변경으로 본다.
+  if (sync.userId !== uid) sync = { userId: uid, rev: 0, dirty: state.holdings.length > 0 || state.fx != null };
+
+  if (!row) return push(uid, null);
+  if (row.rev === sync.rev) return sync.dirty ? push(uid, row.rev) : done();
+
+  const cloud = parseState(JSON.stringify(row.data));
+  if (JSON.stringify(cloud) === JSON.stringify(state)) { sync = { userId: uid, rev: row.rev, dirty: false }; store(); return done(); }
+  if (isBusy()) { status('다른 기기의 변경이 있습니다. 입력을 마치면 맞춥니다.'); setTimeout(queueSync, 2000); return; }
+  if (sync.dirty) {
+    const count = s => `${s.holdings.length}개 종목`;
+    $('conflictInfo').textContent = `이 기기: ${count(state)} / 클라우드: ${count(cloud)}`;
+    const choice = await openBox($('conflict'));
+    if (user?.id !== uid) return;
+    if (choice === 'local') { download(cloud, 'cloud-backup'); return push(uid, row.rev); }
+    if (choice !== 'cloud') { paused = true; status('동기화를 멈췄습니다. "지금 동기화"를 누르면 다시 선택할 수 있습니다.'); return; }
+    download(state, 'device-backup');
+  }
+  state = cloud; sync = { userId: uid, rev: row.rev, dirty: false };
+  store(); render(); done();
+}
+// rev가 그 사이 바뀌었다면 덮어쓰지 않고 처음부터 다시 맞춘다.
+async function push(uid, rev) {
+  const sent = JSON.stringify(state), next = (rev ?? 0) + 1, table = sb.from('portfolios');
+  const { data, error } = await (rev == null
+    ? table.insert({ user_id: uid, data: JSON.parse(sent), rev: next }).select('rev')
+    : table.update({ data: JSON.parse(sent), rev: next }).eq('user_id', uid).eq('rev', rev).select('rev'));
+  if (error && error.code !== '23505') throw error;
+  if (error || !data.length) { again = true; return; }
+  if (user?.id !== uid) return;
+  const changed = JSON.stringify(state) !== sent;
+  sync = { userId: uid, rev: next, dirty: changed };
+  store();
+  if (changed) again = true; else done();
+}
+function done() {
+  status(`${user.email} · 클라우드에 저장됨 (${new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })})`);
+}
+function showUser(next) {
+  const changed = user?.id !== next?.id;
+  user = next;
+  $('login').hidden = !!user; $('logout').hidden = $('syncNow').hidden = !user;
+  $('storeNote').textContent = user
+    ? '데이터는 이 브라우저와 클라우드에 저장됩니다. 만일을 위해 백업도 가끔 저장하세요.'
+    : '로그인하지 않으면 데이터는 이 브라우저에만 저장됩니다. 브라우저 데이터를 지우면 사라지니 백업을 자주 저장하세요.';
+  if (!user) { clearTimeout(timer); status('로그인하면 다른 기기와 동기화됩니다.'); }
+  else if (changed) { paused = false; runSync(); }
+}
+
+if (sb) {
+  // 이 콜백 안에서 바로 sb를 호출하면 멈출 수 있어 다음 차례로 미룬다.
+  sb.auth.onAuthStateChange((_event, session) => setTimeout(() => showUser(session?.user ?? null)));
+  $('login').onclick = () => { $('loginMsg').textContent = ''; $('loginBox').showModal(); };
+  $('loginCancel').onclick = () => $('loginBox').close();
+  $('loginForm').onsubmit = async e => {
+    e.preventDefault();
+    const f = $('loginForm').elements;
+    $('loginGo').disabled = true; $('loginMsg').textContent = '로그인 중…';
+    const { error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.password.value });
+    $('loginGo').disabled = false;
+    if (error) {
+      $('loginMsg').textContent = error.code === 'invalid_credentials' ? '이메일 또는 비밀번호가 맞지 않습니다.'
+        : error.code === 'email_not_confirmed' ? '아직 확인되지 않은 이메일입니다.'
+        : '로그인하지 못했습니다. 인터넷 연결을 확인하고 잠시 뒤 다시 시도하세요.';
+      return;
+    }
+    $('loginForm').reset(); $('loginBox').close();
+  };
+  $('syncNow').onclick = () => { paused = false; runSync(); };
+  $('logout').onclick = async () => {
+    if (sync.dirty) await runSync();
+    const text = sync.dirty
+      ? '아직 클라우드에 저장되지 않은 변경이 있습니다. 로그아웃하면 이 기기의 데이터가 지워져 그 변경을 잃습니다. 계속할까요?'
+      : '로그아웃하면 이 기기에 저장된 데이터는 지워지고 클라우드에는 남습니다. 로그아웃할까요?';
+    if (!await confirmBox(text, '로그아웃')) return;
+    const { error } = await sb.auth.signOut({ scope: 'local' });
+    if (error) { say('로그아웃하지 못했습니다. 잠시 뒤 다시 시도하세요.'); return; }
+    showUser(null);
+    state = { version: 1, fx: null, holdings: [] }; sync = { userId: null, rev: 0, dirty: false };
+    try { localStorage.removeItem(KEY); } catch {}
+    stopEdit(); render(); say('로그아웃했습니다.');
+  };
+  addEventListener('online', queueSync);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) queueSync(); });
+}
 </script>
 </body>
 </html>

@@ -125,7 +125,7 @@ class Worker:
         try:
             route = self.routes.get(row["action"])
             if not route or not isinstance(row["body"], dict):
-                raise KiwoomError("알 수 없는 요청입니다. 페이지를 새로고침하세요.")
+                raise KiwoomError("이 기능을 쓰려면 PC 프로그램을 최신 버전으로 바꿔야 합니다.")
             status, result = "done", route(row["body"])
         except KiwoomError as error:
             status, result = "error", {"error": str(error)}

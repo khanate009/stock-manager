@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>종목 검색</title>
+<link rel="stylesheet" href="trade.css">
+</head>
+<body>
+<main>
+  <div class="row between"><h1>종목 검색</h1><nav><a href="./" id="home" hidden>내 주식 관리</a><a href="trade.html">키움 주문</a></nav></div>
+  <p id="msg" role="status"></p>
+  <section>
+    <h2>이름·코드로 찾기</h2>
+    <form id="find" class="row"><label>종목명 또는 코드<input id="word" maxlength="30" placeholder="삼성전자" required style="width:220px"></label><button>검색</button></form>
+    <p class="note" id="findNote"></p>
+    <div class="scroll" id="found"></div>
+  </section>
+  <section>
+    <div class="row between"><h2 style="margin:0">이틀 연속 5% 이상 하락</h2><button id="refresh">다시 찾기</button></div>
+    <p class="note" id="fallNote" role="status"></p>
+    <div class="scroll" id="falls"></div>
+    <p class="note">코스피·코스닥 종목의 최근 두 거래일을 봅니다 (ETF·ETN 제외). 장중에는 오늘 현재가로 계산하므로 결과가 바뀔 수 있습니다. 매수 추천이 아닙니다.</p>
+  </section>
+</main>
+<script>const KEY = '__PAGE_KEY__';</script>
+<script src="trade-api.js"></script>
+<script>
+const order = code => button('주문', async () => { location.href = 'trade.html?code=' + code; });
+const day = d => `${+d.slice(4, 6)}/${+d.slice(6, 8)}`;
+$('find').onsubmit = e => {
+  e.preventDefault();
+  run(e.submitter || $('find').querySelector('button'), async () => {
+    say(''); $('findNote').textContent = '찾는 중…'; $('found').replaceChildren();
+    try {
+      await connect();
+      const r = await api('find', { word: $('word').value });
+      $('findNote').textContent = r.count > r.items.length ? `${r.count}개 중 ${r.items.length}개를 보여줍니다. 더 자세히 입력해 보세요.` : '';
+      table($('found'), ['종목', '시장', ''], r.items.map(s => [named(s), s.market, order(s.code)]), '찾은 종목이 없습니다.');
+    } catch (e) { $('findNote').textContent = ''; throw e; }
+  });
+};
+function show(s) {
+  if (s.at) {
+    const [now, before] = s.items[0]?.days || [];
+    table($('falls'), ['종목', '현재가', before ? day(before.date) : '', now ? day(now.date) : '', '이틀 합계', ''],
+      s.items.map(i => [named(i), won(i.price), [sign(i.days[1].rate) + '%', -1], [sign(i.days[0].rate) + '%', -1], [sign(i.total) + '%', -1], order(i.code)]),
+      '조건에 맞는 종목이 없습니다.');
+  }
+  const skipped = s.skipped ? ` 조회하지 못한 종목 ${s.skipped}개는 빠졌습니다.` : '';
+  $('fallNote').textContent = s.running ? (s.total ? `확인 중… ${s.done}/${s.total}` : '많이 내린 종목을 찾는 중…')
+    : s.error ? `찾지 못했습니다. ${s.error}`
+    : `${s.items.length}개 (${new Date(s.at * 1000).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 기준).${skipped}`;
+}
+async function falls(ask) {
+  await connect();
+  let s = await api('falls', ask); show(s);
+  while (s.running) { await pause(2500); s = await api('falls'); show(s); }
+}
+const look = ask => run($('refresh'), async () => {
+  say(''); $('fallNote').textContent = 'PC에 연결 중…';
+  try { await falls(ask); } catch (e) { $('fallNote').textContent = ''; throw e; }
+});
+$('refresh').onclick = () => look({ refresh: true });
+look({ open: true });
+</script>
+</body>
+</html>

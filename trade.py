@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import webbrowser
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +24,7 @@ from pathlib import Path
 
 import cloud
 import kiwoom
+import search
 from kiwoom import KiwoomError, Rejected, field, number
 
 HERE = Path(__file__).resolve().parent
@@ -198,6 +200,8 @@ def whole(value, label):
 
 
 def make_routes(trader):
+    finder = search.Search(trader)
+
     def info(_):
         return {"real": trader.real, "maxOrder": trader.max_order, "maxDay": trader.max_day,
                 "today": trader.bought_today()}
@@ -213,12 +217,18 @@ def make_routes(trader):
         "orders": lambda _: {"items": trader.open_orders()},
         "preview": trader.preview, "preview-cancel": lambda ask: trader.preview_cancel(ask.get("no")),
         "confirm": lambda ask: trader.confirm(str(ask.get("id"))),
+        "find": finder.find, "falls": finder.falls,
     }
 
 
 def make_handler(routes, port):
     page_key = secrets.token_urlsafe(24)
-    page = (HERE / "trade.html").read_text(encoding="utf-8").replace("__PAGE_KEY__", page_key)
+    pages = {}
+    for path, name, kind in (("/", "trade.html", "text/html"), ("/trade.html", "trade.html", "text/html"),
+                             ("/search.html", "search.html", "text/html"), ("/trade.css", "trade.css", "text/css"),
+                             ("/trade-api.js", "trade-api.js", "text/javascript")):
+        text = (HERE / name).read_text(encoding="utf-8").replace("__PAGE_KEY__", page_key)
+        pages[path] = (text.encode(), kind)
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
 
     class Handler(BaseHTTPRequestHandler):
@@ -230,8 +240,11 @@ def make_handler(routes, port):
                 "X-Content-Type-Options": "nosniff",
             }.items():
                 self.send_header(name, value)
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except ConnectionError:
+                pass  # 응답을 기다리던 페이지가 닫혔다.
 
         def reply(self, status, data):
             self.send(status, json.dumps(data, ensure_ascii=False).encode(), "application/json")
@@ -239,9 +252,10 @@ def make_handler(routes, port):
         def do_GET(self):
             if self.headers.get("Host") not in hosts:
                 return self.reply(403, {"error": "허용되지 않은 접속입니다."})
-            if self.path != "/":
+            found = pages.get(urllib.parse.urlsplit(self.path).path)
+            if not found:
                 return self.reply(404, {"error": "없는 주소입니다."})
-            self.send(200, page.encode(), "text/html")
+            self.send(200, *found)
 
         def do_POST(self):
             # 다른 웹사이트가 몰래 주문을 보내지 못하게 주소와 페이지 열쇠를 함께 확인한다.

@@ -54,6 +54,7 @@ dialog::backdrop { background:#0008; }
     <div class="row">
       <button id="login" hidden>로그인</button>
       <button id="trade" hidden>키움 주문</button>
+      <button id="search" hidden>종목 검색</button>
       <button id="syncNow" hidden>지금 동기화</button>
       <button id="logout" hidden>로그아웃</button>
       <button id="export">백업 저장</button>
@@ -411,7 +412,7 @@ function done() {
 function showUser(next) {
   const changed = user?.id !== next?.id;
   user = next; authKnown();
-  $('login').hidden = !!user; $('logout').hidden = $('syncNow').hidden = $('trade').hidden = !user;
+  $('login').hidden = !!user; $('logout').hidden = $('syncNow').hidden = $('trade').hidden = $('search').hidden = !user;
   $('storeNote').textContent = user
     ? '데이터는 이 브라우저와 클라우드에 저장됩니다. 만일을 위해 백업도 가끔 저장하세요.'
     : '로그인하지 않으면 데이터는 이 브라우저에만 저장됩니다. 브라우저 데이터를 지우면 사라지니 백업을 자주 저장하세요.';
@@ -439,6 +440,7 @@ if (sb) {
     $('loginForm').reset(); $('loginBox').close();
   };
   $('trade').onclick = () => { location.href = 'trade.html'; };
+  $('search').onclick = () => { location.href = 'search.html'; };
   $('syncNow').onclick = () => { paused = false; runSync(); };
   $('logout').onclick = async () => {
     if (sync.dirty) await runSync();

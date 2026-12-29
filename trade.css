@@ -1,0 +1,23 @@
+:root { color-scheme:light dark; --bg:#f5f6f4; --card:#fff; --ink:#1b211e; --sub:#5c6660; --line:#dfe4e0; --accent:#1f7a63; --up:#c9302c; --down:#1f5fc4; }
+@media (prefers-color-scheme:dark) { :root { --bg:#141816; --card:#1d2320; --ink:#edf1ee; --sub:#a3aea8; --line:#343c38; --accent:#45a88c; --up:#ff7b74; --down:#7fb0ff; } }
+* { box-sizing:border-box; } [hidden] { display:none !important; }
+body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 "Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif; }
+#mode { padding:10px 16px; text-align:center; font-weight:700; background:#1f7a63; color:#fff; } #mode.real { background:#b3261e; }
+main { max-width:1000px; margin:auto; padding:20px 16px 48px; }
+h1 { font-size:24px; margin:0; } h2 { font-size:17px; margin:0 0 12px; }
+section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-top:16px; }
+.row { display:flex; flex-wrap:wrap; gap:10px; align-items:end; } .between { justify-content:space-between; align-items:center; }
+label { font-size:13px; color:var(--sub); } label input, label select { display:block; width:150px; }
+input,select,button { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--ink); }
+button { cursor:pointer; background:var(--card); } button:disabled { opacity:.5; cursor:default; }
+button.buy { background:#b3261e; border-color:#b3261e; color:#fff; } button.sell { background:#1f5fc4; border-color:#1f5fc4; color:#fff; }
+:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.scroll { overflow-x:auto; } table { width:100%; border-collapse:collapse; font-size:14px; font-variant-numeric:tabular-nums; }
+th,td { padding:9px 8px; text-align:right; border-bottom:1px solid var(--line); white-space:nowrap; } th { color:var(--sub); font-weight:500; }
+th:first-child,td:first-child { text-align:left; } td small { display:block; color:var(--sub); }
+.up { color:var(--up); } .down { color:var(--down); } .note { font-size:13px; color:var(--sub); margin:10px 0 0; }
+#msg { min-height:24px; margin:12px 0 0; font-weight:600; white-space:pre-line; } #quote { min-height:27px; margin:12px 0; font-size:18px; }
+dialog { width:min(420px,92vw); border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); } dialog::backdrop { background:#0009; }
+dl { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin:0 0 12px; } dt { color:var(--sub); } dd { margin:0; text-align:right; font-weight:700; }
+#warn { color:var(--up); font-size:14px; white-space:pre-line; }
+a { color:var(--accent); } nav { display:flex; flex-wrap:wrap; gap:14px; align-items:center; }

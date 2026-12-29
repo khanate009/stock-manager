@@ -144,8 +144,8 @@ def show_price(token, code):
           f"  전일 대비 {number(data, 'pred_pre'):+,}원 ({number(data, 'flu_rt', float):+.2f}%)")
 
 
-def read_pages(token, api_id, path, body, list_name):
-    """여러 페이지로 나뉜 목록을 끝까지 읽어 (첫 응답, 전체 목록)을 돌려준다."""
+def read_pages(token, api_id, path, body, list_name, until=None):
+    """여러 페이지로 나뉜 목록을 읽어 (첫 응답, 전체 목록)을 돌려준다. until(페이지)가 참이면 거기서 멈춘다."""
     items, first, next_key = [], None, ""
     for _ in range(MAX_PAGES):
         data, head = call(token, api_id, path, body, next_key)
@@ -154,7 +154,7 @@ def read_pages(token, api_id, path, body, list_name):
         if not isinstance(page, list):
             raise KiwoomError(f"응답에 '{list_name}' 목록이 없습니다. 이 메시지를 Claude에게 알려주세요.")
         items += page
-        if head.get("cont-yn") != "Y":
+        if head.get("cont-yn") != "Y" or (until and until(page)):
             return first, items
         next_key = head.get("next-key") or ""
         if not next_key:

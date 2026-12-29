@@ -4,35 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>키움 주문</title>
-<style>
-:root { color-scheme:light dark; --bg:#f5f6f4; --card:#fff; --ink:#1b211e; --sub:#5c6660; --line:#dfe4e0; --accent:#1f7a63; --up:#c9302c; --down:#1f5fc4; }
-@media (prefers-color-scheme:dark) { :root { --bg:#141816; --card:#1d2320; --ink:#edf1ee; --sub:#a3aea8; --line:#343c38; --accent:#45a88c; --up:#ff7b74; --down:#7fb0ff; } }
-* { box-sizing:border-box; } [hidden] { display:none !important; }
-body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 "Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif; }
-#mode { padding:10px 16px; text-align:center; font-weight:700; background:#1f7a63; color:#fff; } #mode.real { background:#b3261e; }
-main { max-width:1000px; margin:auto; padding:20px 16px 48px; }
-h1 { font-size:24px; margin:0; } h2 { font-size:17px; margin:0 0 12px; }
-section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px; margin-top:16px; }
-.row { display:flex; flex-wrap:wrap; gap:10px; align-items:end; } .between { justify-content:space-between; align-items:center; }
-label { font-size:13px; color:var(--sub); } label input, label select { display:block; width:150px; }
-input,select,button { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:7px; background:var(--bg); color:var(--ink); }
-button { cursor:pointer; background:var(--card); } button:disabled { opacity:.5; cursor:default; }
-button.buy { background:#b3261e; border-color:#b3261e; color:#fff; } button.sell { background:#1f5fc4; border-color:#1f5fc4; color:#fff; }
-:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
-.scroll { overflow-x:auto; } table { width:100%; border-collapse:collapse; font-size:14px; font-variant-numeric:tabular-nums; }
-th,td { padding:9px 8px; text-align:right; border-bottom:1px solid var(--line); white-space:nowrap; } th { color:var(--sub); font-weight:500; }
-th:first-child,td:first-child { text-align:left; } td small { display:block; color:var(--sub); }
-.up { color:var(--up); } .down { color:var(--down); } .note { font-size:13px; color:var(--sub); margin:10px 0 0; }
-#msg { min-height:24px; margin:12px 0 0; font-weight:600; white-space:pre-line; } #quote { min-height:27px; margin:12px 0; font-size:18px; }
-dialog { width:min(420px,92vw); border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); } dialog::backdrop { background:#0009; }
-dl { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin:0 0 12px; } dt { color:var(--sub); } dd { margin:0; text-align:right; font-weight:700; }
-#warn { color:var(--up); font-size:14px; white-space:pre-line; }
-</style>
+<link rel="stylesheet" href="trade.css">
 </head>
 <body>
 <div id="mode">연결 확인 중…</div>
 <main>
-  <div class="row between"><h1>키움 주문</h1><div class="row"><a href="./" id="home" hidden>내 주식 관리</a><button id="refresh">새로고침</button></div></div>
+  <div class="row between"><h1>키움 주문</h1><div class="row"><a href="./" id="home" hidden>내 주식 관리</a><a href="search.html">종목 검색</a><button id="refresh">새로고침</button></div></div>
   <p id="msg" role="status"></p>
   <section>
     <h2>주문</h2>
@@ -54,47 +31,11 @@ dl { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin:0 0 12px
   <label id="pinBox" hidden>주문 비밀번호<input id="pin" type="password" autocomplete="off" style="width:100%"></label>
   <form method="dialog" class="row" style="margin-top:14px"><button value="no" autofocus>돌아가기</button><button id="go" value="yes"></button></form>
 </dialog>
+<script>const KEY = '__PAGE_KEY__';</script>
+<script src="trade-api.js"></script>
 <script>
-const KEY = '__PAGE_KEY__', $ = id => document.getElementById(id);
-const won = n => n.toLocaleString('ko-KR') + '원', sign = n => (n > 0 ? '+' : '') + n.toLocaleString('ko-KR');
-const say = t => { $('msg').textContent = t; };
 let info, current = null;
-// PC 프로그램이 연 화면이면 직접 연결하고, 웹사이트에서 연 화면이면 Supabase를 거친다.
-const CLOUD = KEY.startsWith('__'), PIN_ROUNDS = 600000;
-let sb;
-const api = (action, body = {}) => CLOUD ? cloudApi(action, body) : localApi(action, body);
-async function localApi(action, body) {
-  let r;
-  try { r = await fetch('/api/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Page-Key': KEY }, body: JSON.stringify(body) }); }
-  catch { throw new Error('프로그램에 연결하지 못했습니다. 검은 창이 켜져 있는지 확인하세요. 주문 직후였다면 영웅문에서 주문 여부를 먼저 확인하세요.'); }
-  const d = await r.json(); if (!r.ok) throw new Error(d.error); return d;
-}
-const pause = ms => new Promise(done => setTimeout(done, ms));
-async function cloudApi(action, body) {
-  const box = () => sb.from('trade_requests'), sending = action === 'confirm';
-  const id = crypto.randomUUID();
-  const made = await box().insert({ id, action, body });
-  // 응답만 끊겼을 수도 있으니, 주문이면 아래에서 요청이 남아 있는지 확인한다.
-  if (made.error && !sending) throw new Error('인터넷 연결이나 로그인을 확인하고 새로고침하세요.');
-  const picked = Date.now() + 15000, end = Date.now() + 90000;
-  while (Date.now() < end) {
-    await pause(700);
-    const { data, error } = await box().select('status,result').eq('id', id).maybeSingle();
-    if (error) continue;
-    if (data?.status === 'done' || data?.status === 'error') {
-      await box().delete().eq('id', id);
-      if (data.status === 'error') throw new Error(data.result.error);
-      return data.result;
-    }
-    if (!data && made.error) throw new Error('요청을 보내지 못했습니다. 주문은 들어가지 않았습니다.');
-    if (Date.now() > picked && data?.status === 'pending') {
-      // PC가 아직 가져가지 않은 요청을 지우면 나중에 실행되지 않는다.
-      const gone = await box().delete().eq('id', id).eq('status', 'pending').select('id');
-      if (gone.data?.length) throw new Error('PC의 주문 프로그램이 응답하지 않습니다. PC와 검은 창이 켜져 있는지 확인하세요.' + (sending ? ' 이 주문은 보내지 않았습니다.' : ''));
-    }
-  }
-  throw new Error(sending ? '주문 결과를 확인하지 못했습니다. 주문이 들어갔을 수 있으니 다시 누르지 말고 영웅문에서 먼저 확인하세요.' : 'PC의 응답이 너무 늦습니다. 잠시 뒤 새로고침하세요.');
-}
+const PIN_ROUNDS = 600000;
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
 const orderText = o => ['id', 'side', 'kind', 'code', 'qty', 'price', 'original'].map(k => o[k] ?? '').join('|');
 // 비밀번호는 보내지 않고, 화면에서 확인한 주문 내용에 비밀번호로 서명한 값만 보낸다.
@@ -105,34 +46,8 @@ async function signOrder(order, pin) {
   const key = await crypto.subtle.importKey('raw', bits, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return hex(await crypto.subtle.sign('HMAC', key, enc.encode(orderText(order))));
 }
-const script = src => new Promise((done, fail) => { const s = document.createElement('script'); s.src = src; s.onload = done; s.onerror = fail; document.head.append(s); });
-async function start() {
-  if (CLOUD) {
-    $('home').hidden = false;
-    try { await script('config.js'); await script('vendor/supabase-2.121.0.js'); }
-    catch { throw new Error('페이지를 다 불러오지 못했습니다. 새로고침하세요.'); }
-    const cfg = window.SUPABASE_CONFIG || {};
-    if (!cfg.url || !cfg.key) { $('mode').textContent = '연결 안 됨'; throw new Error('아직 Supabase가 연결되지 않았습니다.'); }
-    sb = window.supabase.createClient(cfg.url, cfg.key);
-    const { data } = await sb.auth.getSession();
-    if (!data.session) { $('mode').textContent = '로그인 필요'; throw new Error('"내 주식 관리"에서 먼저 로그인하세요.'); }
-  }
-  await load();
-}
-function table(box, heads, rows, empty) {
-  box.replaceChildren();
-  if (!rows.length) { box.textContent = empty; return; }
-  const t = document.createElement('table'), h = t.createTHead().insertRow(), b = t.createTBody();
-  for (const x of heads) { const c = document.createElement('th'); c.textContent = x; h.append(c); }
-  for (const row of rows) { const tr = b.insertRow(); for (const x of row) { const c = tr.insertCell(); if (x instanceof Node) c.append(x); else if (Array.isArray(x)) { c.textContent = x[0]; c.className = x[1] > 0 ? 'up' : x[1] < 0 ? 'down' : ''; } else c.textContent = x; } }
-  box.append(t);
-}
-function button(text, act) { const b = document.createElement('button'); b.textContent = text; b.onclick = () => run(b, act); return b; }
-async function run(b, act) { b.disabled = true; try { await act(); } catch (e) { say(e.message); } finally { b.disabled = false; } }
-function named(o) { const s = document.createElement('span'), m = document.createElement('small'); s.textContent = o.name; m.textContent = o.code; s.append(m); return s; }
-
 async function load() {
-  if (CLOUD && !sb) return start();
+  await connect();
   if (!info) $('mode').textContent = 'PC에 연결 중…';
   try { info = await api('info'); }
   catch (e) { if (!info) $('mode').textContent = 'PC에 연결되지 않음'; throw e; }
@@ -162,6 +77,7 @@ async function find() {
   } catch (e) { $('quote').textContent = ''; throw e; }
 }
 async function ask(o) {
+  if (!info) info = await api('info');
   const what = { buy: '매수', sell: '매도', cancel: '주문 취소' }[o.side];
   $('boxTitle').textContent = `${info.real ? '[실전] ' : '[모의] '}${what} 확인`;
   const rows = [['종목', `${o.name} (${o.code})`], ['수량', o.qty.toLocaleString('ko-KR') + '주'], ['가격', o.price ? won(o.price) : '시장가']];
@@ -190,7 +106,10 @@ for (const b of document.querySelectorAll('[data-side]')) b.onclick = () => run(
   say(''); await ask(o);
 });
 $('refresh').onclick = () => run($('refresh'), async () => { say(''); await load(); });
-start().catch(e => say(e.message));
+load().catch(e => say(e.message));
+// 종목 검색에서 고른 종목을 바로 조회한다.
+const picked = new URLSearchParams(location.search).get('code');
+if (/^[0-9A-Z]{6}$/i.test(picked || '')) { $('code').value = picked; connect().then(find).catch(e => say(e.message)); }
 </script>
 </body>
 </html>

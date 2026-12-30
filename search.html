@@ -16,10 +16,12 @@
     <p class="note" id="findNote"></p>
     <div class="scroll" id="found"></div>
     <div id="chartBox">
-      <div class="row between"><h2 id="chartTitle">5분봉 차트</h2><button id="chartOrder" disabled>주문</button></div>
+      <div class="row between"><h2 id="chartTitle">5분봉 차트</h2><div class="row"><button id="goMetrics" disabled>투자지표</button><button id="chartOrder" disabled>주문</button></div></div>
       <p id="chartPrice"><strong id="now"></strong> <span id="change"></span></p>
       <p class="note" id="asOf"></p>
       <div class="row" id="chartTools">
+        <label>날짜<input type="date" id="chartDate" min="2000-01-01" disabled></label>
+        <button id="latest" disabled>최신으로</button>
         <label>자동 갱신<select id="every"><option value="5">실시간(5초)</option><option value="60">1분</option><option value="300">5분</option><option value="0">끄기</option></select></label>
         <button id="again" disabled>새로고침</button>
       </div>
@@ -58,15 +60,20 @@
 <script src="chart-source.js"></script>
 <script>
 const order = code => button('주문', async () => { location.href = 'trade.html?code=' + code; });
-// 종목 이름을 누르면 검색 결과 아래에 차트를 연다.
+// 종목 이름을 누르면 투자지표를 새 탭으로 열고, 이 화면에는 그 종목의 차트를 그린다.
+const openMetrics = s => window.open('metrics.html?' + new URLSearchParams({ code: s.code, name: s.name, market: s.market || '' }), '_blank');
 const pick = s => {
-  const b = button('', async () => { openChart(s); $('chartBox').scrollIntoView({ block: 'start' }); });
-  b.className = 'name'; b.title = '차트 보기'; b.append(named(s)); return b;
+  const b = button('', async () => { openMetrics(s); openChart(s); });
+  b.className = 'name'; b.title = '투자지표를 새 탭으로 열기'; b.append(named(s)); return b;
+};
+const tools = s => {
+  const box = document.createElement('div'); box.className = 'row tools';
+  box.append(button('차트', async () => { openChart(s); $('chartBox').scrollIntoView({ block: 'start' }); }), order(s.code)); return box;
 };
 const day = d => `${+d.slice(4, 6)}/${+d.slice(6, 8)}`;
 const list = (items, note) => {
   $('findNote').textContent = note;
-  table($('found'), ['종목', '시장', ''], items.map(s => [pick(s), s.market, order(s.code)]), '찾은 종목이 없습니다.');
+  table($('found'), ['종목 (누르면 투자지표)', '시장', ''], items.map(s => [pick(s), s.market, tools(s)]), '찾은 종목이 없습니다.');
 };
 // 입력하는 동안 비슷한 종목을 검색창 아래에 보여준다.
 let hints = [], hintAt = -1;
@@ -112,7 +119,13 @@ $('find').onsubmit = e => {
     } catch (e) { $('findNote').textContent = ''; closeChart('종목을 찾지 못했습니다.'); throw e; }
   });
 };
-let shown = null, chartTimer, source = '', turn = 0;
+let shown = null, chartTimer, source = '', turn = 0, chartDate = ''; // chartDate가 비어 있으면 가장 최근 거래일
+const kstToday = () => new Date().toLocaleDateString('sv', { timeZone: 'Asia/Seoul' });
+function setDate(value) { // '2026-12-01'. 오늘은 실시간 차트로 본다.
+  $('chartDate').max = kstToday(); $('chartDate').value = value || ''; chartDate = value && value < kstToday() ? value.replaceAll('-', '') : '';
+  $('latest').disabled = !value; $('every').disabled = Boolean(chartDate);
+  $('chartTitle').textContent = shown ? `${shown.name} (${shown.code}) 5분봉${chartDate ? ' · ' + ymd(chartDate) : ''}` : '5분봉 차트';
+}
 const EVERY = 'chart-every';
 $('every').value = localStorage.getItem(EVERY) ?? '5';
 if (!$('every').value) $('every').value = '5';
@@ -124,21 +137,22 @@ function clearChart(message) {
 }
 function closeChart(message) {
   shown = null; clearChart(message);
-  $('chartTitle').textContent = '5분봉 차트'; $('chartOrder').disabled = $('again').disabled = true;
+  setDate(''); $('chartOrder').disabled = $('again').disabled = $('chartDate').disabled = $('goMetrics').disabled = true;
 }
 function openChart(stock) {
   shown = stock; clearChart('차트를 불러오는 중…');
-  $('chartOrder').disabled = $('again').disabled = false; $('chartTitle').textContent = `${stock.name} (${stock.code}) 5분봉`;
+  setDate(''); $('chartOrder').disabled = $('again').disabled = $('chartDate').disabled = $('goMetrics').disabled = false;
   $('chartOrder').onclick = () => { location.href = 'trade.html?code=' + stock.code; };
   updateChart(); openDaily(stock);
 }
 async function updateChart() {
   clearTimeout(chartTimer);
   if (document.hidden || !shown) return; // 다시 화면을 열면 이어서 갱신한다.
-  const stock = shown, mine = ++turn;
+  const stock = shown, mine = ++turn, date = chartDate;
+  if (date && [0, 6].includes(new Date($('chartDate').value).getUTCDay())) return drawEmptyChart($('chart'), '토요일·일요일은 장이 열리지 않습니다.');
   let wait = Number($('every').value);
   try {
-    const got = await getChart(stock, source === 'pc');
+    const got = await getChart(stock, source === 'pc' && !date, 'chart', date);
     if (mine !== turn) return;
     source = got.source; drawChart(stock, got);
     if (source === 'backup') wait = wait && Math.max(wait, 60);
@@ -146,10 +160,10 @@ async function updateChart() {
   } catch (e) {
     if (mine !== turn) return;
     const old = Boolean(source); // 이미 그린 차트가 있는지
-    if (!old) drawEmptyChart($('chart'), '차트를 불러오지 못했습니다.');
+    if (!old) drawEmptyChart($('chart'), /이날은 거래가 없습니다/.test(e.message) ? '이날은 거래가 없습니다.' : '차트를 불러오지 못했습니다.');
     $('chartFail').textContent = `${old ? '차트를 갱신하지 못했습니다. 아래는 마지막으로 받은 차트입니다.' : '차트를 불러오지 못했습니다.'}\n${e.message}`;
     $('chartFail').hidden = false; $('again').textContent = '다시 시도';
-    wait = wait && Math.max(wait, 15);
+    wait = date ? 0 : wait && Math.max(wait, 15);
   }
   if (wait) chartTimer = setTimeout(updateChart, wait * 1000);
 }
@@ -162,14 +176,20 @@ function drawChart(stock, { chart: c, source, reason }) {
   $('change').textContent = diff == null ? '전일대비 확인 불가' : `전일대비 ${sign(diff)}원 (${sign(+(diff / c.prev * 100).toFixed(2))}%)`;
   $('change').className = diff > 0 ? 'up' : diff < 0 ? 'down' : '';
   const at = new Date(c.at * 1000).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' });
-  $('asOf').textContent = `${day(c.date)} ${c.live || backup ? at : clock(last[0])} 기준 · 거래량 ${c.candles.reduce((n, x) => n + x[5], 0).toLocaleString('ko-KR')}주 · `
+  $('asOf').textContent = chartDate ? `${ymd(c.date)} 하루 · 그날 마지막 가격 · 거래량 ${c.candles.reduce((n, x) => n + x[5], 0).toLocaleString('ko-KR')}주 · ${backup ? '예비 시세(Yahoo Finance)' : '키움 시세(내 PC)'}` : `${day(c.date)} ${c.live || backup ? at : clock(last[0])} 기준 · 거래량 ${c.candles.reduce((n, x) => n + x[5], 0).toLocaleString('ko-KR')}주 · `
     + (backup ? `예비 시세(Yahoo Finance, ${c.delay ? `약 ${c.delay}분 ` : ''}지연)` : '키움 시세(내 PC)');
-  $('chartNote').textContent = (backup ? `PC 대신 예비 시세를 쓰고 있습니다. 늦은 시세이니 주문 가격은 주문 화면에서 다시 확인하세요. 자동 갱신은 1분보다 자주 하지 않습니다. (${reason}) ` : '')
+  $('chartNote').textContent = chartDate ? `지난 날의 차트입니다. 지금 가격이 아닙니다. ${o ? '' : '장 시작 30분 동안 거래가 없어 가로선이 없습니다. '}가격대별 거래량은 5분봉으로 계산한 추정치입니다.${backup ? ` 예비 시세는 마감 동시호가가 빠져 그날 종가와 조금 다를 수 있습니다. (${reason})` : ''}` : ($('chartDate').value && c.date !== $('chartDate').value.replaceAll('-', '') ? '오늘은 아직 거래가 없어 최근 거래일을 보여줍니다. ' : '') + (backup ? `PC 대신 예비 시세를 쓰고 있습니다. 늦은 시세이니 주문 가격은 주문 화면에서 다시 확인하세요. 자동 갱신은 1분보다 자주 하지 않습니다. (${reason}) ` : '')
     + (c.live ? '' : '장이 열려 있지 않아 자동 갱신을 멈췄습니다. ')
     + (!o ? '장 시작 30분 동안 거래가 없어 가로선이 없습니다. ' : c.openingDone ? '' : '아직 장 시작 30분이 지나지 않아 최고·최저 선이 바뀔 수 있습니다. ')
     + `가격대별 거래량은 ${backup ? 5 : 1}분봉으로 계산한 추정치입니다.`;
   table($('chartTable'), ['시간', '시가', '고가', '저가', '종가', '거래량'], c.candles.map(x => [clock(x[0]), ...x.slice(1).map(n => n.toLocaleString('ko-KR'))]).reverse(), '');
 }
+$('chartDate').onchange = () => { // 연도를 입력하는 중이면 기다린다.
+  const v = $('chartDate').value; if (!shown || !$('chartDate').validity.valid || (v && v < '2000')) return;
+  clearChart('차트를 불러오는 중…'); setDate(v); updateChart();
+};
+$('latest').onclick = () => { clearChart('차트를 불러오는 중…'); setDate(''); updateChart(); };
+$('goMetrics').onclick = () => openMetrics(shown);
 $('market').onchange = () => { if ($('word').value.trim()) $('find').requestSubmit(); };
 $('every').onchange = () => { localStorage.setItem(EVERY, $('every').value); updateChart(); updateDaily(); };
 $('again').onclick = () => run($('again'), async () => { resetPc(); await updateChart(); });

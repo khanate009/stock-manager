@@ -1,4 +1,4 @@
-// Vercel 함수: GET /api/chart?code=005930&market=코스피 (일봉은 &type=day)
+// Vercel 함수: GET /api/chart?code=005930&market=코스피 (일봉은 &type=day, 지난 날의 5분봉은 &date=20261201)
 // PC에 연결되지 않을 때 쓰는 예비 5분봉과 일봉. Yahoo Finance의 비공식 주소라 시세가 늦고, 예고 없이 막힐 수 있다.
 // 키나 로그인 정보는 쓰지 않는다. 응답 형식은 search.py의 chart()와 같다.
 const OPENING = 30, KST = 9 * 3600;
@@ -13,10 +13,10 @@ function niceStep(span, parts) {
 }
 const kst = seconds => { const s = new Date((seconds + KST) * 1000).toISOString(); return { date: s.slice(0, 10).replaceAll('-', ''), minute: +s.slice(11, 13) * 60 + +s.slice(14, 16) }; };
 
-function convert(data, code, now = Date.now() / 1000) {
+function convert(data, code, now = Date.now() / 1000, only = '') { // only를 주면 그날의 봉만 쓴다.
   const r = data?.chart?.result?.[0], q = r?.indicators?.quote?.[0];
-  if (!r?.timestamp || !q) return null;
-  let bars = r.timestamp.map((t, i) => ({ ...kst(t), v: [q.open[i], q.high[i], q.low[i], q.close[i]], n: q.volume[i] || 0 })).filter(b => b.v.every(x => x > 0));
+  if (!r?.timestamp || !q || (r.meta?.dataGranularity || '5m') !== '5m') return null; // 5분봉이 없으면 일봉을 대신 보내기도 한다.
+  let bars = r.timestamp.map((t, i) => ({ ...kst(t), v: [q.open[i], q.high[i], q.low[i], q.close[i]], n: q.volume[i] || 0 })).filter(b => b.v.every(x => x > 0) && (!only || b.date === only));
   if (!bars.length) return null;
   const date = bars.reduce((a, b) => b.date > a ? b.date : a, '');
   bars = bars.filter(b => b.date === date);
@@ -62,17 +62,27 @@ module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   const code = String(req.query.code || '').toUpperCase(), market = String(req.query.market || '');
   if (req.method !== 'GET' || !/^[0-9A-Z]{6}$/.test(code)) return res.status(400).json({ error: '종목코드는 6자리입니다. 예: 005930' });
-  const daily = req.query.type === 'day', bars = daily ? '일봉' : '5분봉'; let failed = false;
+  const daily = req.query.type === 'day', bars = daily ? '일봉' : '5분봉', date = String(req.query.date || ''); let failed = false, tooOld = false;
+  const from = date && Date.parse(`${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}T00:00:00+09:00`) / 1000;
+  if (date && (!/^\d{8}$/.test(date) || !(from > 0))) return res.status(400).json({ error: '날짜가 올바르지 않습니다.' });
+  const range = daily ? 'interval=1d&range=1y' : date ? `interval=5m&period1=${from}&period2=${from + 86400}` : 'interval=5m&range=1d';
   for (const suffix of market === '코스닥' ? ['KQ', 'KS'] : ['KS', 'KQ']) {
     try {
-      const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${code}.${suffix}?${daily ? 'interval=1d&range=1y' : 'interval=5m&range=1d'}`, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(4000) });
+      const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${code}.${suffix}?${range}`, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(4000) });
       if (r.status === 404) continue;
+      if (r.status === 422 && date) { tooOld = true; continue; } // 5분봉은 최근 60일만 준다.
       if (!r.ok) { failed = true; continue; }
-      const chart = (daily ? convertDaily : convert)(await r.json(), code);
+      let chart = daily ? convertDaily(await r.json(), code) : convert(await r.json(), code, undefined, date);
+      if (chart && date) { // 지난 날의 응답에는 오늘 값이 섞여 오므로 전일 종가는 일봉에서 찾는다.
+        const p = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${code}.${suffix}?interval=1d&range=6mo`, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(4000) }).then(x => x.json()).catch(() => null);
+        chart = { ...chart, prev: convertDaily(p, code)?.candles.findLast(k => k[0] < date)?.[4] || null, live: false, openingDone: true, delay: null };
+      }
       if (chart) { res.setHeader('Cache-Control', 's-maxage=30'); return res.status(200).json(chart); }
     } catch { failed = true; }
   }
   res.setHeader('Cache-Control', 'no-store');
+  if (tooOld) return res.status(404).json({ error: '예비 시세의 5분봉은 최근 60일까지만 있습니다. 더 지난 날은 PC 프로그램이 켜져 있어야 볼 수 있습니다.' });
+  if (date && !failed) return res.status(404).json({ error: '이날은 거래가 없습니다. 휴장일이거나 거래정지일일 수 있습니다.' });
   return failed ? res.status(502).json({ error: '예비 시세 서버도 응답하지 않습니다.' }) : res.status(404).json({ error: `예비 시세에 이 종목의 ${bars}이 없습니다.` });
 };
 module.exports.convert = convert;

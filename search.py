@@ -15,6 +15,7 @@ WATCH, DROP = -13, 5
 GAP_FILE = Path(__file__).resolve().parent / "gaps-cache.json"
 FRESH_SECONDS = 300
 DAILY_BARS = 160  # 120일을 보여주고 앞쪽 이동평균을 계산할 만큼
+PAST_SECONDS = 10
 CHART_SECONDS = 3  # 여러 기기에서 같은 차트를 봐도 키움에는 이 간격으로만 묻는다.
 OPENING = 30  # 장 시작 후 최고·최저를 재는 시간(분)
 
@@ -104,6 +105,7 @@ def gap_at(candles):
 class Search:
     def __init__(self, trader):
         self.charts, self.dailies = {}, {}
+        self.past, self.past_lock = {}, threading.Lock()  # 지난 날을 찾으며 받은 5분봉
         self.trader, self.lock, self.list_lock = trader, threading.Lock(), threading.Lock()
         self.pace = 0  # 키움이 너무 잦다고 하면 늘어나는 전체 조회의 추가 간격(초)
         self.stocks, self.stocks_day = [], ""
@@ -180,6 +182,9 @@ class Search:
         code = str(ask.get("code", "")).upper()
         if not kiwoom.is_code(code):
             raise KiwoomError("종목코드는 6자리입니다. 예: 005930")
+        date = str(ask.get("date") or "")
+        if date and date != self.today():
+            return self.past_chart(code, date)
         saved = self.charts.get(code)
         if not saved or time.time() - saved[0] > CHART_SECONDS:
             body = {"stk_cd": code, "tic_scope": "1", "upd_stkpc_tp": "1"}
@@ -193,6 +198,38 @@ class Search:
         live = now.weekday() < 5 and 535 <= minute <= (chart["start"] + 395 if today else 610)
         return {**chart, "code": code, "live": live, "at": int(saved[0]),
                 "openingDone": not today or minute >= chart["start"] + OPENING}
+
+    def past_chart(self, code, date):
+        """지난 날의 5분봉. 키움은 날짜를 고를 수 없어 최근부터 거꾸로 읽어 가며 찾는다."""
+        if len(date) != 8 or not date.isdigit() or date > self.today():
+            raise KiwoomError("날짜가 올바르지 않습니다.")
+        with self.past_lock:
+            old = self.past
+            if old.get("code") != code or old["day"] != self.today() or time.time() - old["at"] > 600:
+                self.past = {"code": code, "day": self.today(), "rows": [], "key": "", "end": False}
+            saved, limit = self.past, time.time() + PAST_SECONDS
+            saved["at"] = time.time()
+            # 전날 종가까지 있어야 하므로 그 전 거래일의 장중 봉이 나올 때까지 읽는다.
+            while not saved["end"] and not any(
+                    str(r.get("cntr_tm", ""))[:8] < date and str(r.get("cntr_tm", ""))[8:12] <= "1630" for r in saved["rows"][-900:]):
+                if time.time() > limit:  # 오래 붙잡으면 그동안 주문이 기다린다.
+                    raise KiwoomError("오래된 날이라 아직 찾는 중입니다. 다시 시도를 누르면 이어서 찾습니다.")
+                body, key = {"stk_cd": code, "tic_scope": "5", "upd_stkpc_tp": "1"}, saved["key"]
+                try:
+                    data, head = self.patient(lambda t: kiwoom.call(t, "ka10080", "/api/dostk/chart", body, key))
+                except KiwoomError:
+                    self.past = {}  # 이어 읽던 자리가 끊겼을 수 있으니 다음에는 처음부터 읽는다.
+                    raise
+                page = data.get("stk_min_pole_chart_qry") or []
+                saved["rows"] += page
+                saved["key"] = head.get("next-key") or ""
+                saved["end"] = not page or head.get("cont-yn") != "Y" or not saved["key"]
+            rows = [r for r in saved["rows"] if str(r.get("cntr_tm", ""))[:8] <= date]
+        if not any(str(r["cntr_tm"])[:8] == date for r in rows):
+            if not rows:
+                raise KiwoomError("키움에서 이날의 5분봉을 주지 않습니다. 너무 오래됐거나 상장 전일 수 있습니다.")
+            raise KiwoomError("이날은 거래가 없습니다. 휴장일이거나 거래정지일일 수 있습니다.")
+        return {**day_chart(rows), "code": code, "live": False, "at": int(time.time()), "openingDone": True}
 
     # ---- 일봉 ----
     def daily(self, ask):

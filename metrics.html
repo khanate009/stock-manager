@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>투자지표</title>
+<link rel="stylesheet" href="trade.css">
+</head>
+<body>
+<main>
+  <div class="row between"><h1 id="title">투자지표</h1><nav><a href="search.html">종목 검색</a><a id="order" href="trade.html" hidden>주문</a></nav></div>
+  <section>
+    <div class="row between"><p id="price"></p><button id="again" hidden>새로고침</button></div>
+    <p class="note" id="note" role="status"></p>
+    <p id="fail" role="alert" hidden></p>
+    <div id="metrics"></div>
+  </section>
+</main>
+<script src="config.js"></script>
+<script src="metrics.js"></script>
+<script>
+const at = id => document.getElementById(id), ask = new URLSearchParams(location.search);
+const stock = { code: (ask.get('code') || '').toUpperCase(), name: ask.get('name') || '', market: ask.get('market') || '' };
+async function show() {
+  at('again').disabled = true; at('fail').hidden = true; at('note').textContent = '투자지표를 불러오는 중…';
+  try {
+    const m = await getMetrics(stock); drawMetrics(at('metrics'), m);
+    at('price').textContent = `주가 ${m.price.toLocaleString('ko-KR')}원`;
+    at('note').textContent = 'Yahoo Finance의 늦은 주가와 재무제표로 직접 계산한 참고용 값이라, 증권사 앱의 숫자와 조금 다를 수 있습니다. 투자 전에는 전자공시(DART)에서 확인하세요.';
+  } catch (e) { at('note').textContent = ''; at('fail').textContent = e.message; at('fail').hidden = false; }
+  at('again').disabled = false;
+}
+if (/^[0-9A-Z]{6}$/.test(stock.code)) {
+  at('title').textContent = document.title = `${stock.name || '종목'} (${stock.code}) 투자지표`;
+  at('order').href = 'trade.html?code=' + stock.code; at('order').hidden = at('again').hidden = false;
+  at('again').onclick = show; show();
+} else at('note').textContent = '종목 검색에서 기업 이름을 눌러 여세요.';
+</script>
+</body>
+</html>

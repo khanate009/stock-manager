@@ -55,16 +55,21 @@ async function findStocks(word, market = '') {
   return { items, note };
 }
 // 돌려주는 값: { chart, source: 'pc' | 'backup', reason }
-// kind: 'chart'는 5분봉, 'daily'는 일봉
-async function getChart(stock, hadPc, kind = 'chart') {
-  try { const chart = await askPc(kind, { code: stock.code }); pcMisses[kind] = 0; return { chart, source: 'pc', reason: '' }; }
+// kind: 'chart'는 5분봉, 'daily'는 일봉. date('20261201')를 주면 그날의 5분봉
+async function getChart(stock, hadPc, kind = 'chart', date = '') {
+  try {
+    const chart = await askPc(kind, { code: stock.code, ...(date && { date }) });
+    if (date && chart.date !== date) throw new Error('PC에 있는 프로그램이 예전 버전이라 날짜별 조회를 못 합니다. PC 프로그램을 업데이트하세요.');
+    pcMisses[kind] = 0; return { chart, source: 'pc', reason: '' };
+  }
   catch (e) {
+    if (/이날은 거래가 없습니다/.test(e.message)) throw e;
     // 잠깐 끊긴 것이면 실시간 차트를 늦은 시세로 바꾸지 않는다.
     if (hadPc && ++pcMisses[kind] < 2) { pcDownUntil = 0; throw e; }
     if (!window.CHART_FALLBACK_URL) throw e;
     let r, chart;
     try {
-      r = await fetch(`${window.CHART_FALLBACK_URL}?${new URLSearchParams({ code: stock.code, market: stock.market || '', ...(kind === 'daily' && { type: 'day' }) })}`, { signal: AbortSignal.timeout(12000) });
+      r = await fetch(`${window.CHART_FALLBACK_URL}?${new URLSearchParams({ code: stock.code, market: stock.market || '', ...(kind === 'daily' && { type: 'day' }), ...(date && { date }) })}`, { signal: AbortSignal.timeout(12000) });
       chart = await r.json();
     } catch { throw new Error(`${e.message}\n예비 시세도 받지 못했습니다.`); }
     if (!r.ok || !chart.candles?.length) throw new Error(`${e.message}\n${chart.error || '예비 시세도 받지 못했습니다.'}`);

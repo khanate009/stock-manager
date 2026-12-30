@@ -1,5 +1,5 @@
-// 일봉 차트. 25일선, 볼린저밴드(20일, 표준편차 2배), 25일선 이격율과 가격대별·날짜별 거래량을 그린다.
-const MA = 25, BAND = 20, WIDTH = 2;
+// 일봉 차트. 25일선, 볼린저밴드(25일, 표준편차 2배), 25일선 이격율과 가격대별·날짜별 거래량을 그린다.
+const MA = 25, BAND = 25, WIDTH = 2, LEVELS = [20, 35]; // LEVELS: 이격율 기준선(±%)
 const ymd = d => `${d.slice(0, 4)}.${d.slice(4, 6)}.${d.slice(6)}`, md = d => `${+d.slice(4, 6)}/${+d.slice(6)}`;
 const rateText = n => (n > 0 ? '+' : '') + n.toFixed(2) + '%';
 
@@ -14,7 +14,7 @@ function indicators(candles) {
   });
 }
 const niceSize = (span, parts) => { for (let size = 1; ; size *= 10) for (const u of [1, 2, 5]) if (span / (u * size) <= parts) return u * size; };
-const DAILY = narrow => ({ left: narrow ? 62 : 130, right: narrow ? 52 : 66, top: 24, bottom: narrow ? 270 : 340, height: narrow ? 504 : 574, days: narrow ? 60 : 120 });
+const DAILY = narrow => ({ left: narrow ? 62 : 130, right: narrow ? 52 : 66, top: 24, bottom: narrow ? 270 : 340, height: narrow ? 554 : 624, days: narrow ? 60 : 120 });
 
 function drawDailyChart(box, c, name) {
   const NS = 'http://www.w3.org/2000/svg', W = Math.max(300, box.clientWidth), narrow = W < 560, size = DAILY(narrow);
@@ -22,7 +22,7 @@ function drawDailyChart(box, c, name) {
   const days = indicators(c.candles).slice(-size.days), slot = (x1 - x0) / days.length, x = i => x0 + (i + .5) * slot;
   const known = days.flatMap(d => [d.h, d.l, d.ma, d.top, d.bottom]).filter(n => n != null), high = Math.max(...known), low = Math.min(...known);
   const pad = (high - low) * .04 || high * .01, y = p => bottom - (p - low + pad) / (high - low + pad * 2) * (bottom - top);
-  const maxV = Math.max(1, ...days.map(d => d.v)), gaps = days.map(d => d.gap).filter(n => n != null), far = Math.max(1, ...gaps.map(Math.abs)) * 1.1, gy = g => (gTop + gBottom) / 2 - g / far * (gBottom - gTop) / 2;
+  const maxV = Math.max(1, ...days.map(d => d.v)), gaps = days.map(d => d.gap).filter(n => n != null), far = Math.max(...LEVELS, ...gaps.map(Math.abs)) * 1.1, gy = g => (gTop + gBottom) / 2 - g / far * (gBottom - gTop) / 2;
   if (box.dataset.code !== c.code) box.spot = null; box.dataset.code = c.code;
 
   const svg = document.createElementNS(NS, 'svg');
@@ -61,8 +61,11 @@ function drawDailyChart(box, c, name) {
   if (gaps.length) add('polyline', { points: path('ma').join(' '), class: 'ma' });
   // 이격율: 0%는 종가가 25일선과 같은 자리
   add('line', { x1: x0, x2: x1, y1: gy(0), y2: gy(0), class: 'zero' }); add('text', { x: x1 + 6, y: gy(0) + 4 }, '0%');
+  LEVELS.forEach((level, i) => {
+    const near = Math.abs(gy(level) - gy(i ? LEVELS[i - 1] : 0)) < 12; // 좁으면 글자가 겹치므로 선만 그린다.
+    for (const g of [level, -level]) { add('line', { x1: x0, x2: x1, y1: gy(g), y2: gy(g), class: 'level' + (i ? ' far' : '') }); if (!near) add('text', { x: x1 + 6, y: gy(g) + 4 }, (g > 0 ? '+' : '') + g + '%'); }
+  });
   if (gaps.length) {
-    const edge = +(far / 1.1).toFixed(1); add('text', { x: x1 + 6, y: gTop + 8 }, `+${edge}%`); add('text', { x: x1 + 6, y: gBottom + 1 }, `-${edge}%`);
     add('polyline', { points: path('gap', gy).join(' '), class: 'ma' });
   }
 

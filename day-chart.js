@@ -82,7 +82,7 @@ function drawDayChart(box, c, name) {
 }
 // 차트가 없을 때 같은 크기의 빈 틀을 보여준다.
 function drawEmptyChart(box, message, daily = false) {
-  const W = Math.max(300, box.clientWidth), narrow = W < 560, H = (narrow ? 414 : 484) + (daily ? 90 : 0), bottom = narrow ? 270 : 340, vBottom = bottom + (daily ? 104 : 120);
+  const W = Math.max(300, box.clientWidth), narrow = W < 560, H = (narrow ? 414 : 484) + (daily ? 140 : 0), bottom = narrow ? 270 : 340, vBottom = bottom + (daily ? 104 : 120);
   const x0 = narrow ? 72 : 140, x1 = W - (narrow ? 52 : 66), NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
   const add = (tag, at, text) => { const n = document.createElementNS(NS, tag); for (const k in at) n.setAttribute(k, at[k]); if (text) n.textContent = text; svg.append(n); };
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', message);

@@ -30,15 +30,11 @@
     </div>
   </section>
   <section>
-    <div class="row between"><h2 style="margin:0">이틀 연속 5% 이상 하락</h2><button id="refresh">다시 찾기</button></div>
-    <p class="note" id="fallNote" role="status"></p>
-    <div class="scroll" id="falls"></div>
-    <p class="note">코스피·코스닥 종목의 최근 두 거래일을 봅니다 (ETF·ETN 제외). 장중에는 오늘 현재가로 계산하므로 결과가 바뀔 수 있습니다. 매수 추천이 아닙니다.</p>
     <div id="dailyBox">
       <div class="row between"><h2 id="dailyTitle">일봉 차트</h2><button id="dailyAgain" disabled>새로고침</button></div>
       <p id="dailyNow"></p>
       <p class="note" id="dailyAt"></p>
-      <p class="legend"><span><i class="maKey"></i>25일선 <b id="maNow"></b></span><span><i class="bandKey"></i>볼린저밴드(20일, 2배) <b id="bandNow"></b></span></p>
+      <p class="legend"><span><i class="maKey"></i>25일선 <b id="maNow"></b></span><span><i class="bandKey"></i>볼린저밴드(25일, 2배) <b id="bandNow"></b></span></p>
       <p id="dailyFail" role="alert" hidden></p>
       <div id="daily" class="chart"></div>
       <p class="note" id="dailyNote"></p>
@@ -60,8 +56,6 @@ const pick = s => {
   const b = button('', async () => { openChart(s); $('chartBox').scrollIntoView({ block: 'start' }); });
   b.className = 'name'; b.title = '차트 보기'; b.append(named(s)); return b;
 };
-// 하락 종목을 누르면 바로 아래 일봉을 연다. 위쪽 5분봉도 같은 종목으로 바뀐다.
-const pickFall = s => { const b = pick(s); b.title = '일봉 보기'; b.onclick = () => { openChart(s); $('dailyBox').scrollIntoView({ block: 'start' }); }; return b; };
 const day = d => `${+d.slice(4, 6)}/${+d.slice(6, 8)}`;
 const list = (items, note) => {
   $('findNote').textContent = note;
@@ -207,31 +201,8 @@ function showDaily(stock, { chart: c, source, reason }) {
 }
 $('dailyAgain').onclick = () => run($('dailyAgain'), async () => { resetPc(); await updateDaily(); });
 drawEmptyChart($('daily'), '종목을 고르거나 검색하세요.', true);
-function show(s) {
-  if (s.at) {
-    const [now, before] = s.items[0]?.days || [];
-    table($('falls'), ['종목', '현재가', before ? day(before.date) : '', now ? day(now.date) : '', '이틀 합계', ''],
-      s.items.map(i => [pickFall(i), won(i.price), [sign(i.days[1].rate) + '%', -1], [sign(i.days[0].rate) + '%', -1], [sign(i.total) + '%', -1], order(i.code)]),
-      '조건에 맞는 종목이 없습니다.');
-  }
-  if (s.at && !s.running && s.items.length && !dailyStock) openDaily(s.items[0]);
-  const skipped = s.skipped ? ` 조회하지 못한 종목 ${s.skipped}개는 빠졌습니다.` : '';
-  $('fallNote').textContent = s.running ? (s.total ? `확인 중… ${s.done}/${s.total}` : '많이 내린 종목을 찾는 중…')
-    : s.error ? `찾지 못했습니다. ${s.error}`
-    : `${s.items.length}개 (${new Date(s.at * 1000).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })} 기준).${skipped}`;
-}
-async function falls(ask) {
-  await connect();
-  let s = await api('falls', ask); show(s);
-  while (s.running) { await pause(2500); await saving; s = await api('falls'); show(s); }
-}
-const look = ask => run($('refresh'), async () => {
-  say(''); $('fallNote').textContent = 'PC에 연결 중…';
-  try { await falls(ask); } catch (e) { $('fallNote').textContent = ''; throw e; }
-});
-$('refresh').onclick = () => look({ refresh: true });
 closeChart('종목을 검색하세요.');
-look({ open: true });
+$('home').hidden = !CLOUD;
 saveList();
 </script>
 </body>

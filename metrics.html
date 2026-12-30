@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>투자지표</title>
+<title>기업정보</title>
 <link rel="stylesheet" href="trade.css">
 </head>
 <body>
 <main>
-  <div class="row between"><h1 id="title">투자지표</h1><nav><a href="search.html">종목 검색</a><a id="order" href="trade.html" hidden>주문</a></nav></div>
+  <div class="row between"><h1 id="title">기업정보</h1><nav><a href="search.html">종목 검색</a><a id="order" href="trade.html" hidden>주문</a></nav></div>
   <section>
     <div class="row between"><p id="price"></p><button id="again" hidden>새로고침</button></div>
     <p class="note" id="note" role="status"></p>
@@ -31,10 +31,10 @@ async function show() {
   at('again').disabled = false;
 }
 if (/^[0-9A-Z]{6}$/.test(stock.code)) {
-  at('title').textContent = document.title = `${stock.name || '종목'} (${stock.code}) 투자지표`;
+  at('title').textContent = document.title = `${stock.name || '종목'} (${stock.code}) 기업정보`;
   at('order').href = 'trade.html?code=' + stock.code; at('order').hidden = at('again').hidden = false;
   at('again').onclick = show; show();
-} else at('note').textContent = '종목 검색에서 기업 이름을 눌러 여세요.';
+} else at('note').textContent = '종목 검색에서 기업을 찾은 뒤 기업정보 버튼을 눌러 여세요.';
 </script>
 </body>
 </html>

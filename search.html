@@ -16,7 +16,7 @@
     <p class="note" id="findNote"></p>
     <div class="scroll" id="found"></div>
     <div id="chartBox">
-      <div class="row between"><h2 id="chartTitle">5분봉 차트</h2><div class="row"><button id="goMetrics" disabled>투자지표</button><button id="chartOrder" disabled>주문</button></div></div>
+      <div class="row between"><h2 id="chartTitle">5분봉 차트</h2><button id="chartOrder" disabled>주문</button></div>
       <p id="chartPrice"><strong id="now"></strong> <span id="change"></span></p>
       <p class="note" id="asOf"></p>
       <div class="row" id="chartTools">
@@ -33,7 +33,7 @@
   </section>
   <section>
     <div id="dailyBox">
-      <div class="row between"><h2 id="dailyTitle">일봉 차트</h2><button id="dailyAgain" disabled>새로고침</button></div>
+      <div class="row between"><h2 id="dailyTitle">일봉 차트</h2><div class="row"><button id="company" disabled>기업정보</button><button id="dailyAgain" disabled>새로고침</button></div></div>
       <p id="dailyNow"></p>
       <p class="note" id="dailyAt"></p>
       <p class="legend"><span><i class="maKey"></i>25일선 <b id="maNow"></b></span><span><i class="bandKey"></i>볼린저밴드(25일, 2배) <b id="bandNow"></b></span></p>
@@ -60,20 +60,15 @@
 <script src="chart-source.js"></script>
 <script>
 const order = code => button('주문', async () => { location.href = 'trade.html?code=' + code; });
-// 종목 이름을 누르면 투자지표를 새 탭으로 열고, 이 화면에는 그 종목의 차트를 그린다.
-const openMetrics = s => window.open('metrics.html?' + new URLSearchParams({ code: s.code, name: s.name, market: s.market || '' }), '_blank');
+// 종목 이름을 누르면 검색 결과 아래에 차트를 연다.
 const pick = s => {
-  const b = button('', async () => { openMetrics(s); openChart(s); });
-  b.className = 'name'; b.title = '투자지표를 새 탭으로 열기'; b.append(named(s)); return b;
-};
-const tools = s => {
-  const box = document.createElement('div'); box.className = 'row tools';
-  box.append(button('차트', async () => { openChart(s); $('chartBox').scrollIntoView({ block: 'start' }); }), order(s.code)); return box;
+  const b = button('', async () => { openChart(s); $('chartBox').scrollIntoView({ block: 'start' }); });
+  b.className = 'name'; b.title = '차트 보기'; b.append(named(s)); return b;
 };
 const day = d => `${+d.slice(4, 6)}/${+d.slice(6, 8)}`;
 const list = (items, note) => {
   $('findNote').textContent = note;
-  table($('found'), ['종목 (누르면 투자지표)', '시장', ''], items.map(s => [pick(s), s.market, tools(s)]), '찾은 종목이 없습니다.');
+  table($('found'), ['종목', '시장', ''], items.map(s => [pick(s), s.market, order(s.code)]), '찾은 종목이 없습니다.');
 };
 // 입력하는 동안 비슷한 종목을 검색창 아래에 보여준다.
 let hints = [], hintAt = -1;
@@ -137,11 +132,11 @@ function clearChart(message) {
 }
 function closeChart(message) {
   shown = null; clearChart(message);
-  setDate(''); $('chartOrder').disabled = $('again').disabled = $('chartDate').disabled = $('goMetrics').disabled = true;
+  setDate(''); $('chartOrder').disabled = $('again').disabled = $('chartDate').disabled = true;
 }
 function openChart(stock) {
   shown = stock; clearChart('차트를 불러오는 중…');
-  setDate(''); $('chartOrder').disabled = $('again').disabled = $('chartDate').disabled = $('goMetrics').disabled = false;
+  setDate(''); $('chartOrder').disabled = $('again').disabled = $('chartDate').disabled = false;
   $('chartOrder').onclick = () => { location.href = 'trade.html?code=' + stock.code; };
   updateChart(); openDaily(stock);
 }
@@ -189,7 +184,6 @@ $('chartDate').onchange = () => { // 연도를 입력하는 중이면 기다린�
   clearChart('차트를 불러오는 중…'); setDate(v); updateChart();
 };
 $('latest').onclick = () => { clearChart('차트를 불러오는 중…'); setDate(''); updateChart(); };
-$('goMetrics').onclick = () => openMetrics(shown);
 $('market').onchange = () => { if ($('word').value.trim()) $('find').requestSubmit(); };
 $('every').onchange = () => { localStorage.setItem(EVERY, $('every').value); updateChart(); updateDaily(); };
 $('again').onclick = () => run($('again'), async () => { resetPc(); await updateChart(); });
@@ -197,7 +191,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { up
 // ---- 일봉 ----
 let dailyStock = null, dailyTimer, dailySource = '', dailyTurn = 0;
 function openDaily(stock) {
-  dailyStock = stock; dailySource = ''; $('dailyAgain').disabled = false; $('dailyTitle').textContent = `${stock.name} (${stock.code}) 일봉`;
+  dailyStock = stock; dailySource = ''; $('dailyAgain').disabled = $('company').disabled = false; $('dailyTitle').textContent = `${stock.name} (${stock.code}) 일봉`;
   for (const id of ['dailyNow', 'dailyAt', 'maNow', 'bandNow', 'dailyNote', 'dailyTable']) $(id).replaceChildren();
   $('dailyFail').hidden = true; drawEmptyChart($('daily'), '차트를 불러오는 중…', true); updateDaily();
 }
@@ -226,6 +220,7 @@ function showDaily(stock, { chart: c, source, reason }) {
   $('dailyNote').textContent = `최근 ${days.length}거래일입니다. 이격율은 종가가 25일선보다 몇 % 위(+)나 아래(-)에 있는지입니다. 가격대별 거래량은 일봉으로 계산한 추정치입니다.` + (backup ? ` 늦은 시세이니 주문 가격은 주문 화면에서 다시 확인하세요. (${reason})` : '');
   table($('dailyTable'), ['날짜', '시가', '고가', '저가', '종가', '거래량', '25일선', '이격율', '밴드 상단', '밴드 하단'], days.map(d => [ymd(d.date), price(d.o), price(d.h), price(d.l), price(d.c), price(d.v), d.ma == null ? '-' : price(d.ma), d.gap == null ? '-' : [rateText(d.gap), d.gap], d.top == null ? '-' : price(d.top), d.bottom == null ? '-' : price(d.bottom)]).reverse(), '');
 }
+$('company').onclick = () => { const s = dailyStock; window.open('metrics.html?' + new URLSearchParams({ code: s.code, name: s.name, market: s.market || '' }), '_blank'); };
 $('dailyAgain').onclick = () => run($('dailyAgain'), async () => { resetPc(); await updateDaily(); });
 drawEmptyChart($('daily'), '종목을 고르거나 검색하세요.', true);
 closeChart('종목을 검색하세요.');

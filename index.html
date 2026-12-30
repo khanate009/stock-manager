@@ -439,8 +439,8 @@ if (sb) {
     }
     $('loginForm').reset(); $('loginBox').close();
   };
-  $('trade').onclick = () => { location.href = 'trade.html'; };
-  $('search').onclick = () => { location.href = 'search.html'; };
+  $('trade').onclick = () => { window.open('trade.html', '_blank'); };
+  $('search').onclick = () => { window.open('search.html', '_blank'); };
   $('syncNow').onclick = () => { paused = false; runSync(); };
   $('logout').onclick = async () => {
     if (sync.dirty) await runSync();

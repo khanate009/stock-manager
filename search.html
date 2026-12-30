@@ -13,6 +13,13 @@
   <section>
     <h2>이름·코드로 찾기</h2>
     <form id="find" class="row"><label>종목명 또는 코드<input id="word" maxlength="30" placeholder="삼성전자" required style="width:220px"></label><button>검색</button></form>
+    <div id="chartBox" hidden>
+      <div class="row between" style="margin-top:18px"><h2 id="chartTitle" style="margin:0"></h2><button id="chartOrder">주문</button></div>
+      <p id="chartPrice"></p>
+      <div id="chart"></div>
+      <p class="note" id="chartNote" role="status"></p>
+      <details><summary>표로 보기</summary><div class="scroll" id="chartTable"></div></details>
+    </div>
     <p class="note" id="findNote"></p>
     <div class="scroll" id="found"></div>
   </section>
@@ -25,8 +32,14 @@
 </main>
 <script>const KEY = '__PAGE_KEY__';</script>
 <script src="trade-api.js"></script>
+<script src="day-chart.js"></script>
 <script>
 const order = code => button('주문', async () => { location.href = 'trade.html?code=' + code; });
+// 종목 이름을 누르면 위쪽에 차트를 연다.
+const pick = s => {
+  const b = button('', async () => { openChart(s); $('find').scrollIntoView({ block: 'start' }); });
+  b.className = 'name'; b.title = '차트 보기'; b.append(named(s)); return b;
+};
 const day = d => `${+d.slice(4, 6)}/${+d.slice(6, 8)}`;
 $('find').onsubmit = e => {
   e.preventDefault();
@@ -36,15 +49,48 @@ $('find').onsubmit = e => {
       await connect();
       const r = await api('find', { word: $('word').value });
       $('findNote').textContent = r.count > r.items.length ? `${r.count}개 중 ${r.items.length}개를 보여줍니다. 더 자세히 입력해 보세요.` : '';
-      table($('found'), ['종목', '시장', ''], r.items.map(s => [named(s), s.market, order(s.code)]), '찾은 종목이 없습니다.');
+      table($('found'), ['종목', '시장', ''], r.items.map(s => [pick(s), s.market, order(s.code)]), '찾은 종목이 없습니다.');
+      if (r.items.length) openChart(r.items[0]);
     } catch (e) { $('findNote').textContent = ''; throw e; }
   });
 };
+let shown = null, chartTimer;
+function openChart(stock) {
+  shown = stock; clearTimeout(chartTimer);
+  $('chartBox').hidden = false; $('chartTitle').textContent = `${stock.name} (${stock.code})`;
+  $('chart').replaceChildren(); $('chartTable').replaceChildren(); $('chartPrice').textContent = ''; $('chartNote').textContent = '차트를 불러오는 중…';
+  $('chartOrder').onclick = () => { location.href = 'trade.html?code=' + stock.code; };
+  updateChart(stock);
+}
+async function updateChart(stock) {
+  clearTimeout(chartTimer);
+  if (document.hidden) return; // 다시 화면을 열면 이어서 갱신한다.
+  let wait = 5000;
+  try {
+    await connect();
+    const c = await api('chart', { code: stock.code });
+    if (shown !== stock) return;
+    const last = c.candles.at(-1), first = c.candles[0], o = c.opening;
+    drawDayChart($('chart'), c, stock.name);
+    $('chartPrice').textContent = `${won(last[4])} · 시가 ${won(first[1])} · 거래량 ${c.candles.reduce((n, x) => n + x[5], 0).toLocaleString('ko-KR')}주`;
+    const time = new Date(c.at * 1000).toLocaleTimeString('ko-KR');
+    $('chartNote').textContent = `${day(c.date)} 5분봉. ` + (c.live ? `${time} 갱신, 약 5초마다 새로 받습니다. ` : '장이 열려 있지 않아 갱신을 멈췄습니다. ')
+      + (!o ? '장 시작 30분 동안 거래가 없어 가로선이 없습니다. ' : c.openingDone ? '' : '아직 장 시작 30분이 지나지 않아 최고·최저 선이 바뀔 수 있습니다. ')
+      + '가격대별 거래량은 1분봉으로 계산한 추정치입니다.';
+    table($('chartTable'), ['시간', '시가', '고가', '저가', '종가', '거래량'], c.candles.map(x => [clock(x[0]), ...x.slice(1).map(n => n.toLocaleString('ko-KR'))]).reverse(), '');
+    if (!c.live) return;
+  } catch (e) {
+    if (shown !== stock) return;
+    $('chartNote').textContent = `차트를 갱신하지 못했습니다. ${e.message}`; wait = 15000;
+  }
+  chartTimer = setTimeout(updateChart, wait, stock);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && shown) updateChart(shown); });
 function show(s) {
   if (s.at) {
     const [now, before] = s.items[0]?.days || [];
     table($('falls'), ['종목', '현재가', before ? day(before.date) : '', now ? day(now.date) : '', '이틀 합계', ''],
-      s.items.map(i => [named(i), won(i.price), [sign(i.days[1].rate) + '%', -1], [sign(i.days[0].rate) + '%', -1], [sign(i.total) + '%', -1], order(i.code)]),
+      s.items.map(i => [pick(i), won(i.price), [sign(i.days[1].rate) + '%', -1], [sign(i.days[0].rate) + '%', -1], [sign(i.total) + '%', -1], order(i.code)]),
       '조건에 맞는 종목이 없습니다.');
   }
   const skipped = s.skipped ? ` 조회하지 못한 종목 ${s.skipped}개는 빠졌습니다.` : '';

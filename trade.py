@@ -217,7 +217,7 @@ def make_routes(trader):
         "orders": lambda _: {"items": trader.open_orders()},
         "preview": trader.preview, "preview-cancel": lambda ask: trader.preview_cancel(ask.get("no")),
         "confirm": lambda ask: trader.confirm(str(ask.get("id"))),
-        "find": finder.find, "falls": finder.falls,
+        "find": finder.find, "falls": finder.falls, "chart": finder.chart,
     }
 
 
@@ -226,7 +226,8 @@ def make_handler(routes, port):
     pages = {}
     for path, name, kind in (("/", "trade.html", "text/html"), ("/trade.html", "trade.html", "text/html"),
                              ("/search.html", "search.html", "text/html"), ("/trade.css", "trade.css", "text/css"),
-                             ("/trade-api.js", "trade-api.js", "text/javascript")):
+                             ("/trade-api.js", "trade-api.js", "text/javascript"),
+                             ("/day-chart.js", "day-chart.js", "text/javascript")):
         text = (HERE / name).read_text(encoding="utf-8").replace("__PAGE_KEY__", page_key)
         pages[path] = (text.encode(), kind)
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}

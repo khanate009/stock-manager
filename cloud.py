@@ -33,7 +33,7 @@ class Supabase:
         self.url = self.url.rstrip("/")
         if not self.url or not self.key:
             raise KiwoomError("config.js에 Supabase 연결 정보가 없습니다. 최신 config.js를 내려받으세요.")
-        self.access, self.expires = "", 0
+        self.access, self.expires, self.email = "", 0, ""
 
     def send(self, method, path, body=None, auth=True):
         headers = {"apikey": self.key, "Content-Type": "application/json", "Prefer": "return=representation"}
@@ -48,6 +48,7 @@ class Supabase:
 
     def keep(self, data):
         self.access, self.expires = data["access_token"], time.time() + data["expires_in"]
+        self.email = (data.get("user") or {}).get("email") or self.email
         # 갱신 토큰은 쓸 때마다 바뀌므로, 저장하다 꺼져도 파일이 깨지지 않게 바꿔 끼운다.
         temp = SESSION.with_name(".env.cloud.tmp")
         temp.write_text(data["refresh_token"], encoding="utf-8")
@@ -135,7 +136,9 @@ class Worker:
         for wait in (1, 3, 5, 0):  # 결과 전달만 다시 시도한다. 주문은 다시 보내지 않는다.
             try:
                 return self.db.send("PATCH", where, {"status": status, "result": result, "body": {}})
-            except (OSError, ValueError):
+            except LoginNeeded:
+                raise
+            except Exception:
                 time.sleep(wait)
         print("결과를 웹사이트에 전달하지 못했습니다.")
 
@@ -144,7 +147,7 @@ class Worker:
         self.db.send("DELETE", f"{TABLE}?created_at=lt.{before}")
 
     def run(self):
-        active, cleaned, broken = 0, 0, False
+        active, cleaned, broken, first = 0, 0, False, True
         while True:
             try:
                 if time.time() - cleaned > 3600:
@@ -157,13 +160,16 @@ class Worker:
                     broken = False
                 for row in rows:
                     active = time.time()
+                    if first:
+                        print("웹사이트의 요청을 받고 있습니다. 정상입니다.")
+                        first = False
                     self.handle(row)
             except LoginNeeded:
                 print("웹사이트 로그인이 끝났습니다. 이 창을 닫고 프로그램을 다시 실행하세요. PC 화면 주문은 계속 됩니다.")
                 return
-            except (OSError, ValueError, KeyError) as error:
+            except Exception as error:  # 어떤 오류든 창만 남고 연결이 끝나 버리지 않게 다시 시도한다.
                 if not broken:
-                    print(f"웹사이트와 연결이 끊겼습니다. 다시 연결하는 중입니다. ({error})")
+                    print(f"웹사이트와 연결이 끊겼습니다. 다시 연결하는 중입니다. ({type(error).__name__}: {error})")
                 broken = True
                 if isinstance(error, urllib.error.HTTPError) and error.code == 401:
                     self.db.expires = 0

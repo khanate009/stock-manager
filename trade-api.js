@@ -33,7 +33,7 @@ async function cloudApi(action, body) {
     if (Date.now() > picked && data?.status === 'pending') {
       // PC가 아직 가져가지 않은 요청을 지우면 나중에 실행되지 않는다.
       const gone = await box().delete().eq('id', id).eq('status', 'pending').select('id');
-      if (gone.data?.length) throw Object.assign(new Error('PC의 주문 프로그램이 응답하지 않습니다. PC와 검은 창이 켜져 있는지 확인하세요.' + (sending ? ' 이 주문은 보내지 않았습니다.' : '')), { offline: true });
+      if (gone.data?.length) throw Object.assign(new Error('PC의 주문 프로그램이 응답하지 않습니다. PC에서 start-remote.bat을 실행하고 "실전"을 입력했는지 확인하세요.' + (sending ? ' 이 주문은 보내지 않았습니다.' : '')), { offline: true });
     }
   }
   throw new Error(sending ? '주문 결과를 확인하지 못했습니다. 주문이 들어갔을 수 있으니 다시 누르지 말고 영웅문에서 먼저 확인하세요.' : 'PC의 응답이 너무 늦습니다. 잠시 뒤 새로고침하세요.');

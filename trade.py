@@ -298,6 +298,24 @@ def make_handler(routes, port):
     return Handler
 
 
+def keep_running():
+    """윈도우 검은 창은 안쪽을 클릭하면 프로그램이 멈춘다. 그 기능(빠른 편집)을 끈다."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.GetStdHandle.restype = wintypes.HANDLE
+        kernel.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel.SetConsoleMode.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        handle, mode = kernel.GetStdHandle(wintypes.DWORD(-10)), wintypes.DWORD()
+        if kernel.GetConsoleMode(handle, ctypes.byref(mode)):
+            kernel.SetConsoleMode(handle, (mode.value & ~0x40) | 0x80)
+    except (OSError, AttributeError):
+        pass  # 끄지 못해도 프로그램은 쓸 수 있다.
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--real", action="store_true")
@@ -346,9 +364,11 @@ def main():
         return 1
     url = f"http://127.0.0.1:{args.port}/"
     print(f"연결 성공. 브라우저에서 {url} 이 열립니다.\n이 창을 닫으면 주문 화면도 꺼집니다.")
+    keep_running()
     if worker:
         threading.Thread(target=worker.run, daemon=True).start()
         print("웹사이트에서도 주문할 수 있습니다: https://stock-manager-roan-nine.vercel.app/trade.html")
+        print(f"연결된 계정: {supabase.email} (웹사이트에도 이 계정으로 로그인해야 합니다)")
     webbrowser.open(url)
     try:
         server.serve_forever()

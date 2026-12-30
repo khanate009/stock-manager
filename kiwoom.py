@@ -41,6 +41,10 @@ class Rejected(KiwoomError):
     """키움이 요청을 받아서 거절했다고 분명히 답한 경우"""
 
 
+class Busy(Rejected):
+    """요청이 너무 잦아 거절된 경우. 잠시 기다리면 된다."""
+
+
 def load_keys():
     values = {}
     if ENV.exists():
@@ -91,7 +95,8 @@ def post(path, body, headers=None):
     if status != 200 or str(data.get("return_code")) != "0":
         message = data.get("return_msg") or data.get("message") or "메시지 없음"
         refused = status < 500 and str(data.get("return_code", "0")) != "0"
-        raise (Rejected if refused else KiwoomError)(
+        busy = status == 429 or str(data.get("return_code")) == "5"
+        raise (Busy if busy else Rejected if refused else KiwoomError)(
             f"키움 오류: {message} (HTTP {status}, 코드 {data.get('return_code')})")
     return data, head
 

@@ -43,6 +43,7 @@
   </section>
   <section>
     <div class="row between"><h2 style="margin:0">25일선 이격율 -20% 이하</h2><button id="gapAgain">다시 찾기</button></div>
+    <label>시장<select id="gapMarket"><option value="">전체</option><option value="코스피">코스피</option><option value="코스닥">코스닥</option></select></label>
     <p class="note" id="gapNote" role="status"></p>
     <p class="note">코스피·코스닥 전체에서 찾습니다 (ETF·ETN, 거래정지 종목 제외). 종목을 누르면 맨 위 검색창에서 검색됩니다.</p>
     <div class="scroll" id="gapList"></div>
@@ -210,14 +211,16 @@ drawEmptyChart($('daily'), '종목을 고르거나 검색하세요.', true);
 closeChart('종목을 검색하세요.');
 // ---- 25일선 이격율 -20% 이하 ----
 const GAPS = 'gap-list';
-let gapTimer, gapBusy = false;
+let gapTimer, gapBusy = false, gapRunning = false, gapShown = null;
 function showGaps(s) {
-  if (s.at || s.items.length) {
-    table($('gapList'), ['종목', '이격율', '현재가', '전일대비', '시장'], s.items.map(i => {
+  gapShown = s; const market = $('gapMarket').value, items = s.items.filter(i => !market || i.market === market);
+  for (const o of $('gapMarket').options) { o.textContent = `${o.value || '전체'} (${s.items.filter(i => !o.value || i.market === o.value).length})`; }
+  if (s.at || s.items.length || s.total) {
+    table($('gapList'), ['종목', '이격율', '현재가', '전일대비', '시장'], items.map(i => {
       const b = button('', async () => { choose({ code: i.code, name: i.name, market: i.market }); $('find').scrollIntoView({ block: 'center' }); });
       b.className = 'name'; b.title = '이 종목 검색'; b.append(named(i));
       return [b, [rateText(i.gap), i.gap], won(i.price), [rateText(i.rate), i.rate], i.market];
-    }), '조건에 맞는 종목이 없습니다.');
+    }), s.running ? '아직 찾은 종목이 없습니다.' : '조건에 맞는 종목이 없습니다.');
     // 줄의 아무 곳이나 눌러도 검색된다.
     for (const tr of $('gapList').querySelectorAll('tbody tr')) tr.onclick = e => { if (!e.target.closest('button')) tr.querySelector('button').click(); };
   }
@@ -228,21 +231,24 @@ function showGaps(s) {
 }
 async function updateGaps(ask = {}) {
   clearTimeout(gapTimer); if (gapBusy) return; gapBusy = true; $('gapAgain').disabled = true;
-  let running = false;
+  let again = 0;
   try {
-    const s = await askPc('gaps', ask); running = s.running; showGaps(s);
-    if (!running && s.at) localStorage.setItem(GAPS, JSON.stringify(s));
+    const s = await askPc('gaps', ask); gapRunning = s.running; showGaps(s); if (s.running) again = 5;
+    if (!s.running && s.at) localStorage.setItem(GAPS, JSON.stringify(s));
   } catch (e) {
-    const old = /알 수 없는 요청|최신 버전/.test(e.message) ? 'PC 프로그램을 업데이트해야 이 목록을 쓸 수 있습니다.' : e.message;
+    const old = /알 수 없는 요청|최신 버전/.test(e.message);
     let saved; try { saved = JSON.parse(localStorage.getItem(GAPS)); } catch { /* 저장된 결과가 없다. */ }
-    if (saved && !$('gapList').hasChildNodes()) { showGaps(saved); $('gapNote').textContent += ` (저장된 결과입니다. ${old})`; }
-    else $('gapNote').textContent = `${old}${$('gapList').hasChildNodes() ? ' 아래는 마지막으로 받은 목록입니다.' : ''}`;
+    if (!gapShown && saved) showGaps(saved);
+    const why = old ? 'PC에 있는 프로그램이 예전 버전이라 이 목록을 만들지 못합니다. PC 프로그램을 업데이트하세요.' : e.message;
+    $('gapNote').textContent = why + (gapShown ? ' 아래는 마지막으로 받은 목록입니다.' : '') + (old ? '' : ' 1분마다 다시 연결합니다.');
+    if (!old) again = gapRunning ? 20 : 60; // PC가 잠깐 바쁘거나 나중에 켜져도 이어서 보여준다.
   }
-  gapBusy = false; $('gapAgain').disabled = running;
-  if (running && !document.hidden) gapTimer = setTimeout(updateGaps, 5000);
+  gapBusy = false; $('gapAgain').disabled = gapRunning;
+  if (again && !document.hidden) gapTimer = setTimeout(updateGaps, again * 1000, gapRunning ? {} : { open: true });
 }
+$('gapMarket').onchange = () => { if (gapShown) { const note = $('gapNote').textContent; showGaps(gapShown); if (!gapRunning) $('gapNote').textContent = note; } };
 $('gapAgain').onclick = () => { resetPc(); $('gapNote').textContent = 'PC에 연결 중…'; updateGaps({ refresh: true }); };
-document.addEventListener('visibilitychange', () => { if (!document.hidden && $('gapAgain').disabled) updateGaps(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) updateGaps({ open: true }); });
 $('home').hidden = !CLOUD;
 $('gapNote').textContent = 'PC에 연결 중…';
 saveList(); updateGaps({ open: true });

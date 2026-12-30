@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import kiwoom
-from kiwoom import KiwoomError, field, number
+from kiwoom import Busy, KiwoomError, field, number
 
 KST = timezone(timedelta(hours=9))
 AVERAGE, GAP = 25, -20  # 25일선 이격율이 -20% 이하인 종목을 찾는다.
@@ -104,7 +104,8 @@ def gap_at(candles):
 class Search:
     def __init__(self, trader):
         self.charts, self.dailies = {}, {}
-        self.trader, self.lock = trader, threading.Lock()
+        self.trader, self.lock, self.list_lock = trader, threading.Lock(), threading.Lock()
+        self.pace = 0  # 키움이 너무 잦다고 하면 늘어나는 전체 조회의 추가 간격(초)
         self.stocks, self.stocks_day = [], ""
         self.state = {"running": False, "done": 0, "total": 0, "skipped": 0, "items": [], "at": 0, "error": ""}
         self.base = {}  # 종목코드: [날짜, 그날 종가의 이격율]
@@ -114,17 +115,46 @@ class Search:
         return datetime.now(KST).strftime("%Y%m%d")
 
     # ---- 이름·코드 검색 ----
+    def pages(self, api_id, path, body, name, until=None):
+        """여러 페이지를 읽는다. 페이지 사이에는 잠금을 풀어 차트와 주문이 기다리지 않게 한다."""
+        rows, key = [], ""
+        for _ in range(kiwoom.MAX_PAGES):
+            data, head = self.patient(lambda t: kiwoom.call(t, api_id, path, body, key))
+            page = data.get(name) or []
+            rows += page
+            key = head.get("next-key")
+            if head.get("cont-yn") != "Y" or not key or (until and until(page)):
+                return rows
+        raise KiwoomError("목록이 너무 길어 다 읽지 못했습니다.")
+
+    def patient(self, work):
+        """뒤에서 하는 조회. 키움이 너무 잦다고 하면 점점 오래 기다렸다가 다시 묻는다."""
+        for pause in (2, 5, 10, 20, 0):
+            time.sleep(self.trader.gap + self.pace)  # 잠금 밖에서 쉬어야 그 사이에 주문이 먼저 처리된다.
+            try:
+                return self.trader.read(work, wait=False)
+            except Busy:
+                if not pause:
+                    raise
+                self.pace = min(1.5, self.pace + 0.1)
+                time.sleep(pause)
+
+    def market_list(self, market):
+        """코드와 이름이 모두 있는 줄만 쓴다."""
+        rows = self.pages("ka10099", "/api/dostk/stkinfo", {"mrkt_tp": market}, "list")
+        return {short_code(row["code"]): str(row["name"]).strip() for row in rows if row.get("code") and row.get("name")}
+
     def load_stocks(self):
-        if self.stocks_day != self.today():
-            found = {}
-            for market, name in (("0", "코스피"), ("10", "코스닥")):
-                _, rows = self.trader.read(lambda t: kiwoom.read_pages(
-                    t, "ka10099", "/api/dostk/stkinfo", {"mrkt_tp": market}, "list"))
-                for row in rows:
-                    found[short_code(field(row, "code"))] = (str(field(row, "name")), name)
-            self.stocks = [{"code": c, "name": n, "market": m} for c, (n, m) in found.items()]
-            self.stocks_day = self.today()
-        return self.stocks
+        with self.list_lock:
+            if self.stocks_day != self.today():
+                stocks = [{"code": code, "name": name, "market": label}
+                          for market, label in (("0", "코스피"), ("10", "코스닥"))
+                          for code, name in self.market_list(market).items() if kiwoom.is_code(code)]
+                if not stocks:
+                    raise KiwoomError("키움이 종목 목록을 빈 채로 보냈습니다. 잠시 뒤 다시 시도하세요.")
+                self.stocks = list({s["code"]: s for s in stocks}.values())
+                self.stocks_day = self.today()
+            return self.stocks
 
     def all_stocks(self, ask):
         """웹사이트가 저장해 두고 PC가 꺼졌을 때 쓰는 전체 종목 목록"""
@@ -208,6 +238,7 @@ class Search:
             self.collect()
             result = {"at": int(time.time())}
         except KiwoomError as error:
+            print("이격율 조회를 멈췄습니다:", error)
             result = {"error": str(error)}
         except Exception as error:
             print("종목 검색 오류:", type(error).__name__, error)
@@ -225,9 +256,8 @@ class Search:
                 "updown_incls": "1", "pric_cnd": "0", "trde_prica_cnd": "0", "stex_tp": "1"}
         rate = lambda row: number(row, "flu_rt", float)
         near = -DROP + 0.1  # 순위의 등락률은 반올림된 값이라 조금 넉넉하게 받는다.
-        _, rows = self.trader.read(lambda t: kiwoom.read_pages(
-            t, "ka10027", "/api/dostk/rkinfo", body, "pred_pre_flu_rt_upper",
-            until=lambda page: not page or rate(page[-1]) > near))
+        rows = self.pages("ka10027", "/api/dostk/rkinfo", body, "pred_pre_flu_rt_upper",
+                          until=lambda page: not page or rate(page[-1]) > near)
         if rows and rate(rows[0]) > 0:
             raise KiwoomError("하락률 순위가 예상과 다르게 왔습니다. 이 메시지를 Claude에게 알려주세요.")
         return {short_code(field(r, "stk_cd")): str(field(r, "stk_nm")) for r in rows if rate(r) <= near}
@@ -237,33 +267,30 @@ class Search:
         codes = set()
         for market in ("8", "60"):
             try:
-                _, rows = self.trader.read(lambda t: kiwoom.read_pages(
-                    t, "ka10099", "/api/dostk/stkinfo", {"mrkt_tp": market}, "list"))
-                codes |= {short_code(field(row, "code")) for row in rows}
+                codes |= set(self.market_list(market))
             except KiwoomError:
                 pass  # 구분하지 못하면 빼지 않고 함께 조회한다.
         return codes
 
     def candles(self, code):
         body = {"stk_cd": code, "base_dt": self.today(), "upd_stkpc_tp": "1"}  # 1: 액면분할 등을 반영한 가격
-        for attempt in (1, 2):
-            time.sleep(self.trader.gap)  # 잠금 밖에서 쉬어야 그 사이에 주문이 먼저 처리된다.
-            try:
-                data, _ = self.trader.read(lambda t: kiwoom.call(t, "ka10081", "/api/dostk/chart", body))
-                return daily_candles(field(data, "stk_dt_pole_chart_qry"))
-            except KiwoomError:
-                if attempt == 2:
-                    raise
-                time.sleep(1.5)
+        data, _ = self.patient(lambda t: kiwoom.call(t, "ka10081", "/api/dostk/chart", body))
+        return daily_candles(field(data, "stk_dt_pole_chart_qry"))
 
     def collect(self):
         funds = self.funds()
         stocks = {s["code"]: s for s in self.load_stocks() if s["code"] not in funds}
-        falling = self.candidates()
+        try:
+            falling = self.candidates()
+        except KiwoomError as error:
+            print("오늘 크게 내린 종목을 확인하지 못했습니다:", error)
+            falling = None
         # 기준일: 종가가 정해진 마지막 거래일. 장중이면 전 거래일이다.
         dates, now = [c[0] for c in self.candles("005930")], datetime.now(KST)
         live = dates[-1] == self.today() and now.hour * 60 + now.minute < (1000 if now.month == 11 else 940)
         final = dates[-2] if live else dates[-1]
+        watch = WATCH if falling is not None else 15  # 급락 종목을 모르면 하한가까지 내려도 놓치지 않게 넓게 본다.
+        falling = falling or {}
         with self.lock:
             found = {i["code"]: i for i in self.state["items"] if i["code"] in stocks}
 
@@ -271,7 +298,7 @@ class Search:
             date, gap = self.base.get(code, ("", None))
             if date != final or code in found:
                 return True
-            return gap is not None and gap <= (WATCH if live else GAP) or (live and code in falling)
+            return gap is not None and gap <= (watch if live else GAP) or (live and code in falling)
 
         # 목록에 있던 종목, 오늘 크게 내린 종목, 이격율이 낮던 종목부터 봐서 결과가 빨리 나오게 한다.
         order = sorted(filter(needed, stocks), key=lambda c: (
@@ -279,6 +306,7 @@ class Search:
         failed = streak = 0
         with self.lock:
             self.state["total"] = len(order)
+        print(f"이격율 조회를 시작합니다. {len(order)}종목")
         for done, code in enumerate(order, 1):
             try:
                 candles = self.candles(code)
@@ -292,14 +320,19 @@ class Search:
                                    "rate": round((candles[-1][4] / candles[-2][4] - 1) * 100, 2)}
                 else:
                     found.pop(code, None)
-            except KiwoomError:
+            except KiwoomError as error:
                 failed, streak = failed + 1, streak + 1
                 found.pop(code, None)
-                if streak == 5:  # 계속 실패하면 멈춘다. 다시 찾으면 남은 종목부터 이어서 본다.
+                if streak == 1:
+                    print(f"  {stocks[code]['name']}({code}) 조회 실패: {error}")
+                # 한두 종목의 자료가 이상한 것은 건너뛴다.
+                if streak == (3 if isinstance(error, Busy) else 20):  # 계속 실패하면 멈춘다. 다시 찾으면 남은 종목부터 이어서 본다.
                     raise
             with self.lock:
                 self.state.update(done=done, skipped=failed, items=sorted(found.values(), key=lambda i: i["gap"]))
             if done % 200 == 0:
+                print(f"  이격율 {done}/{len(order)}")
                 self.save_gaps()
         with self.lock:
             self.state["items"] = sorted(found.values(), key=lambda i: i["gap"])
+        print(f"이격율 조회를 마쳤습니다. {GAP}% 이하 {len(found)}종목")

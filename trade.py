@@ -25,7 +25,7 @@ from pathlib import Path
 import cloud
 import kiwoom
 import search
-from kiwoom import KiwoomError, Rejected, field, number
+from kiwoom import Busy, KiwoomError, Rejected, field, number
 
 HERE = Path(__file__).resolve().parent
 KST = timezone(timedelta(hours=9))
@@ -56,12 +56,19 @@ class Trader:
         time.sleep(max(0, self.last + self.gap - time.time()))
         self.last = time.time()
 
-    def read(self, work):
-        """조회만 토큰을 새로 받아 한 번 더 시도한다. 주문은 절대 자동으로 다시 보내지 않는다."""
+    def read(self, work, wait=True):
+        """조회만 한 번 더 시도한다. 주문은 절대 자동으로 다시 보내지 않는다."""
         with self.lock:
             try:
                 return work(self.ready())
+            except Busy:
+                if not wait:
+                    raise
+                time.sleep(1.2)
+                return work(self.ready())
             except Rejected:
+                if time.time() - self.token_at < 60:
+                    raise  # 방금 받은 토큰이면 토큰 문제가 아니다.
                 return work(self.ready(fresh=True))
 
     def quote(self, code):

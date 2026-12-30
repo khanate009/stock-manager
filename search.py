@@ -119,8 +119,11 @@ class Search:
         word = "".join(str(ask.get("word", "")).split()).upper()
         if not word:
             raise KiwoomError("종목 이름이나 코드를 입력하세요.")
+        market = str(ask.get("market", ""))
         ranked = []
         for stock in self.load_stocks():
+            if market and stock["market"] != market:
+                continue
             name = "".join(stock["name"].split()).upper()
             if word in name or stock["code"].startswith(word):
                 exact = word in (name, stock["code"])

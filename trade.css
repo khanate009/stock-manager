@@ -33,3 +33,4 @@ details { margin-top:10px; } summary { cursor:pointer; font-size:14px; color:var
 @media (prefers-color-scheme:dark) { #chart { --up:#e5534b; --down:#4d86e0; } }
 #found { max-height:260px; overflow:auto; } #chartBox { margin-top:18px; } #chartBox h2 { margin:0; } #chartPrice { margin:10px 0 0; } #now { font-size:24px; } #asOf { margin-top:2px; }
 #chartTools { margin:12px 0; } #chartFail { margin:12px 0; padding:12px; border:1px solid var(--line); border-radius:7px; white-space:pre-line; }
+#chart text.empty { font-size:14px; } #chart { min-height:484px; } #chartPrice { min-height:36px; } #asOf { min-height:20px; } @media (max-width:640px) { #chart { min-height:414px; } }

@@ -12,16 +12,16 @@
   <p id="msg" role="status"></p>
   <section>
     <h2>이름·코드로 찾기</h2>
-    <form id="find" class="row"><label>종목명 또는 코드<input id="word" maxlength="30" placeholder="삼성전자" required style="width:220px"></label><button>검색</button></form>
+    <form id="find" class="row"><label>종목명 또는 코드<input id="word" maxlength="30" placeholder="삼성전자" required style="width:220px"></label><label>시장<select id="market"><option value="">전체</option><option>코스피</option><option>코스닥</option></select></label><button>검색</button></form>
     <p class="note" id="findNote"></p>
     <div class="scroll" id="found"></div>
-    <div id="chartBox" hidden>
-      <div class="row between"><h2 id="chartTitle"></h2><button id="chartOrder">주문</button></div>
+    <div id="chartBox">
+      <div class="row between"><h2 id="chartTitle">5분봉 차트</h2><button id="chartOrder" disabled>주문</button></div>
       <p id="chartPrice"><strong id="now"></strong> <span id="change"></span></p>
       <p class="note" id="asOf"></p>
       <div class="row" id="chartTools">
         <label>자동 갱신<select id="every"><option value="5">실시간(5초)</option><option value="60">1분</option><option value="300">5분</option><option value="0">끄기</option></select></label>
-        <button id="again">새로고침</button>
+        <button id="again" disabled>새로고침</button>
       </div>
       <p id="chartFail" role="alert" hidden></p>
       <div id="chart"></div>
@@ -54,22 +54,30 @@ $('find').onsubmit = e => {
   run(e.submitter || $('find').querySelector('button'), async () => {
     say(''); $('findNote').textContent = '찾는 중…'; $('found').replaceChildren();
     try {
-      const r = await findStocks($('word').value);
+      const r = await findStocks($('word').value, $('market').value);
       $('findNote').textContent = r.note || (r.count > r.items.length ? `${r.count}개 중 ${r.items.length}개를 보여줍니다. 더 자세히 입력해 보세요.` : '');
       table($('found'), ['종목', '시장', ''], r.items.map(s => [pick(s), s.market, order(s.code)]), '찾은 종목이 없습니다.');
-      if (r.items.length) openChart(r.items[0]);
-    } catch (e) { $('findNote').textContent = ''; throw e; }
+      if (r.items.length) openChart(r.items[0]); else closeChart('찾은 종목이 없습니다.');
+    } catch (e) { $('findNote').textContent = ''; closeChart('종목을 찾지 못했습니다.'); throw e; }
   });
 };
 let shown = null, chartTimer, source = '', turn = 0;
 const EVERY = 'chart-every';
 $('every').value = localStorage.getItem(EVERY) ?? '5';
 if (!$('every').value) $('every').value = '5';
+function clearChart(message) {
+  clearTimeout(chartTimer); turn++; source = '';
+  for (const id of ['chartTable', 'now', 'change', 'asOf', 'chartNote']) $(id).replaceChildren();
+  $('chartFail').hidden = true; $('again').textContent = '새로고침';
+  drawEmptyChart($('chart'), message);
+}
+function closeChart(message) {
+  shown = null; clearChart(message);
+  $('chartTitle').textContent = '5분봉 차트'; $('chartOrder').disabled = $('again').disabled = true;
+}
 function openChart(stock) {
-  shown = stock; source = '';
-  $('chartBox').hidden = false; $('chartTitle').textContent = `${stock.name} (${stock.code}) 5분봉`;
-  for (const id of ['chart', 'chartTable', 'now', 'change', 'asOf', 'chartNote']) $(id).replaceChildren();
-  $('chartFail').hidden = true; $('asOf').textContent = '차트를 불러오는 중…';
+  shown = stock; clearChart('차트를 불러오는 중…');
+  $('chartOrder').disabled = $('again').disabled = false; $('chartTitle').textContent = `${stock.name} (${stock.code}) 5분봉`;
   $('chartOrder').onclick = () => { location.href = 'trade.html?code=' + stock.code; };
   updateChart();
 }
@@ -86,8 +94,8 @@ async function updateChart() {
     if (!got.chart.live) wait = 0;
   } catch (e) {
     if (mine !== turn) return;
-    const old = $('chart').hasChildNodes();
-    if (!old) $('asOf').textContent = '';
+    const old = Boolean(source); // 이미 그린 차트가 있는지
+    if (!old) drawEmptyChart($('chart'), '차트를 불러오지 못했습니다.');
     $('chartFail').textContent = `${old ? '차트를 갱신하지 못했습니다. 아래는 마지막으로 받은 차트입니다.' : '차트를 불러오지 못했습니다.'}\n${e.message}`;
     $('chartFail').hidden = false; $('again').textContent = '다시 시도';
     wait = wait && Math.max(wait, 15);
@@ -111,6 +119,7 @@ function drawChart(stock, { chart: c, source, reason }) {
     + `가격대별 거래량은 ${backup ? 5 : 1}분봉으로 계산한 추정치입니다.`;
   table($('chartTable'), ['시간', '시가', '고가', '저가', '종가', '거래량'], c.candles.map(x => [clock(x[0]), ...x.slice(1).map(n => n.toLocaleString('ko-KR'))]).reverse(), '');
 }
+$('market').onchange = () => { if ($('word').value.trim()) $('find').requestSubmit(); };
 $('every').onchange = () => { localStorage.setItem(EVERY, $('every').value); updateChart(); };
 $('again').onclick = () => run($('again'), async () => { resetPc(); await updateChart(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) updateChart(); });
@@ -136,6 +145,7 @@ const look = ask => run($('refresh'), async () => {
   try { await falls(ask); } catch (e) { $('fallNote').textContent = ''; throw e; }
 });
 $('refresh').onclick = () => look({ refresh: true });
+closeChart('종목을 검색하세요.');
 look({ open: true });
 </script>
 </body>

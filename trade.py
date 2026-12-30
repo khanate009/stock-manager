@@ -229,6 +229,7 @@ def make_handler(routes, port):
                              ("/trade-api.js", "trade-api.js", "text/javascript"),
                              ("/day-chart.js", "day-chart.js", "text/javascript"),
                              ("/chart-source.js", "chart-source.js", "text/javascript"),
+                             ("/similar.js", "similar.js", "text/javascript"),
                              ("/config.js", "config.js", "text/javascript")):
         text = (HERE / name).read_text(encoding="utf-8").replace("__PAGE_KEY__", page_key)
         pages[path] = (text.encode(), kind)

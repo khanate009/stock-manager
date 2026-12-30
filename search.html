@@ -12,7 +12,7 @@
   <p id="msg" role="status"></p>
   <section>
     <h2>이름·코드로 찾기</h2>
-    <form id="find" class="row"><label>종목명 또는 코드<input id="word" maxlength="30" placeholder="삼성전자" required style="width:220px"></label><label>시장<select id="market"><option value="">전체</option><option>코스피</option><option>코스닥</option></select></label><button>검색</button></form>
+    <form id="find" class="row"><div id="wordBox"><label>종목명 또는 코드<input id="word" maxlength="30" placeholder="삼성전자" required autocomplete="off" role="combobox" aria-expanded="false" aria-controls="hints" aria-autocomplete="list"></label><ul id="hints" role="listbox" aria-label="비슷한 종목" hidden></ul></div><label>시장<select id="market"><option value="">전체</option><option>코스피</option><option>코스닥</option></select></label><button>검색</button></form>
     <p class="note" id="findNote"></p>
     <div class="scroll" id="found"></div>
     <div id="chartBox">
@@ -40,6 +40,7 @@
 <script src="config.js"></script>
 <script src="trade-api.js"></script>
 <script src="day-chart.js"></script>
+<script src="similar.js"></script>
 <script src="chart-source.js"></script>
 <script>
 const order = code => button('주문', async () => { location.href = 'trade.html?code=' + code; });
@@ -49,14 +50,50 @@ const pick = s => {
   b.className = 'name'; b.title = '차트 보기'; b.append(named(s)); return b;
 };
 const day = d => `${+d.slice(4, 6)}/${+d.slice(6, 8)}`;
+const list = (items, note) => {
+  $('findNote').textContent = note;
+  table($('found'), ['종목', '시장', ''], items.map(s => [pick(s), s.market, order(s.code)]), '찾은 종목이 없습니다.');
+};
+// 입력하는 동안 비슷한 종목을 검색창 아래에 보여준다.
+let hints = [], hintAt = -1;
+function closeHints() { hints = []; hintAt = -1; $('hints').hidden = true; $('word').setAttribute('aria-expanded', 'false'); $('word').removeAttribute('aria-activedescendant'); }
+function choose(s) {
+  $('word').value = s.name; closeHints(); say('');
+  const near = suggest(s.name, $('market').value, 10);
+  list([s, ...near.filter(x => x.code !== s.code)].slice(0, 10), ''); openChart(s);
+}
+function showHints() {
+  const word = $('word').value; closeHints(); if (!word.trim()) return;
+  hints = suggest(word, $('market').value, 8);
+  $('hints').replaceChildren(...hints.map((s, i) => {
+    const li = document.createElement('li'), m = document.createElement('small'); li.id = 'hint' + i; li.setAttribute('role', 'option'); li.setAttribute('aria-selected', 'false');
+    li.textContent = s.name; m.textContent = `${s.code} ${s.market}`; li.append(m);
+    li.onmousedown = e => e.preventDefault(); // 누르는 순간 입력창이 닫혀 버리지 않게 한다.
+    li.onclick = () => choose(s); return li;
+  }));
+  if (!hints.length) {
+    const li = document.createElement('li'); li.className = 'none'; li.textContent = hasAllStocks() ? '비슷한 종목이 없습니다.' : '비슷한 종목이 없습니다. PC에 한 번 연결되면 전체 종목에서 찾습니다.'; $('hints').append(li);
+  }
+  $('hints').hidden = false; $('word').setAttribute('aria-expanded', 'true');
+}
+$('word').oninput = $('word').onfocus = showHints;
+$('word').onblur = closeHints;
+$('word').onkeydown = e => {
+  if (e.isComposing || $('hints').hidden) return;
+  if (e.key === 'Escape') { e.preventDefault(); return closeHints(); }
+  if (e.key === 'Enter' && hintAt >= 0) { e.preventDefault(); return choose(hints[hintAt]); }
+  const move = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!move || !hints.length) return;
+  e.preventDefault(); hintAt = hintAt < 0 && move < 0 ? hints.length - 1 : (hintAt + move + hints.length) % hints.length;
+  [...$('hints').children].forEach((li, i) => { li.setAttribute('aria-selected', String(i === hintAt)); if (i === hintAt) li.scrollIntoView({ block: 'nearest' }); });
+  $('word').setAttribute('aria-activedescendant', 'hint' + hintAt);
+};
 $('find').onsubmit = e => {
-  e.preventDefault();
+  e.preventDefault(); closeHints();
   run(e.submitter || $('find').querySelector('button'), async () => {
     say(''); $('findNote').textContent = '찾는 중…'; $('found').replaceChildren();
     try {
       const r = await findStocks($('word').value, $('market').value);
-      $('findNote').textContent = r.note || (r.count > r.items.length ? `${r.count}개 중 ${r.items.length}개를 보여줍니다. 더 자세히 입력해 보세요.` : '');
-      table($('found'), ['종목', '시장', ''], r.items.map(s => [pick(s), s.market, order(s.code)]), '찾은 종목이 없습니다.');
+      list(r.items, r.note);
       if (r.items.length) openChart(r.items[0]); else closeChart('찾은 종목이 없습니다.');
     } catch (e) { $('findNote').textContent = ''; closeChart('종목을 찾지 못했습니다.'); throw e; }
   });
@@ -147,6 +184,7 @@ const look = ask => run($('refresh'), async () => {
 $('refresh').onclick = () => look({ refresh: true });
 closeChart('종목을 검색하세요.');
 look({ open: true });
+saveList();
 </script>
 </body>
 </html>

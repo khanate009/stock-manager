@@ -34,3 +34,8 @@ details { margin-top:10px; } summary { cursor:pointer; font-size:14px; color:var
 #found { max-height:260px; overflow:auto; } #chartBox { margin-top:18px; } #chartBox h2 { margin:0; } #chartPrice { margin:10px 0 0; } #now { font-size:24px; } #asOf { margin-top:2px; }
 #chartTools { margin:12px 0; } #chartFail { margin:12px 0; padding:12px; border:1px solid var(--line); border-radius:7px; white-space:pre-line; }
 #chart text.empty { font-size:14px; } #chart { min-height:484px; } #chartPrice { min-height:36px; } #asOf { min-height:20px; } @media (max-width:640px) { #chart { min-height:414px; } }
+#wordBox { position:relative; } #wordBox input { width:220px; }
+#hints { position:absolute; z-index:5; top:100%; left:0; width:min(300px,82vw); max-height:330px; overflow:auto; margin:4px 0 0; padding:4px; list-style:none; border:1px solid var(--line); border-radius:7px; background:var(--card); box-shadow:0 6px 20px #0003; }
+#hints li { display:flex; justify-content:space-between; gap:12px; align-items:baseline; padding:9px 8px; border-radius:5px; cursor:pointer; } #hints small { color:var(--sub); white-space:nowrap; }
+#hints li:hover,#hints li[aria-selected=true] { background:var(--bg); outline:1px solid var(--line); } #hints li.none { color:var(--sub); font-size:14px; cursor:default; background:none; outline:0; }
+@media (max-width:640px) { #find > label { order:1; } } /* 추천 목록이 검색 버튼을 가리지 않게 버튼을 검색창 옆에 둔다. */

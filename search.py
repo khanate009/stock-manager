@@ -1,13 +1,18 @@
-"""종목 찾기: 이름·코드 검색, 하루 차트, 이틀 연속 5% 이상 하락한 종목 조회"""
+"""종목 찾기: 이름·코드 검색, 하루·일봉 차트, 25일선 이격율이 낮은 종목 조회"""
+import json
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import kiwoom
 from kiwoom import KiwoomError, field, number
 
 KST = timezone(timedelta(hours=9))
-DROP = 5  # 하루 하락률 기준(%)
+AVERAGE, GAP = 25, -20  # 25일선 이격율이 -20% 이하인 종목을 찾는다.
+# 어제까지 이격율이 -13%보다 높고 오늘 5% 넘게 내리지도 않은 종목은 -20%에 닿을 수 없어 장중에 다시 보지 않는다.
+WATCH, DROP = -13, 5
+GAP_FILE = Path(__file__).resolve().parent / "gaps-cache.json"
 FRESH_SECONDS = 300
 DAILY_BARS = 160  # 120일을 보여주고 앞쪽 이동평균을 계산할 만큼
 CHART_SECONDS = 3  # 여러 기기에서 같은 차트를 봐도 키움에는 이 간격으로만 묻는다.
@@ -17,19 +22,6 @@ OPENING = 30  # 장 시작 후 최고·최저를 재는 시간(분)
 def short_code(text):
     code = str(text).split("_")[0]
     return code[1:] if len(code) == 7 and code[0] == "A" else code
-
-
-def two_drops(bars):
-    """최근 두 거래일이 모두 기준 이상 내렸으면 두 날의 등락률을, 아니면 None을 돌려준다."""
-    days = sorted(((str(field(b, "dt")), abs(number(b, "cur_prc"))) for b in bars), reverse=True)[:3]
-    if len(days) < 3 or not all(price for _, price in days):
-        return None
-    pairs = list(zip(days, days[1:]))
-    # 반올림 때문에 4.99%가 5%로 보이지 않게 가격으로 직접 비교한다.
-    if any(now * 100 > before * (100 - DROP) for (_, now), (_, before) in pairs):
-        return None
-    return {"price": days[0][1], "total": round((days[0][1] / days[2][1] - 1) * 100, 2),
-            "days": [{"date": date, "rate": round((now / before - 1) * 100, 2)} for (date, now), (_, before) in pairs]}
 
 
 def nice_step(span, parts):
@@ -103,12 +95,20 @@ def daily_candles(rows):
     return [[date, *days[date]] for date in sorted(days)[-DAILY_BARS:]]
 
 
+def gap_at(candles):
+    """마지막 종가가 25일 평균보다 몇 % 위(+)나 아래(-)인지. 날짜가 모자라면 None."""
+    closes = [c[4] for c in candles[-AVERAGE:]]
+    return (closes[-1] * AVERAGE / sum(closes) - 1) * 100 if len(closes) == AVERAGE else None
+
+
 class Search:
     def __init__(self, trader):
         self.charts, self.dailies = {}, {}
         self.trader, self.lock = trader, threading.Lock()
         self.stocks, self.stocks_day = [], ""
         self.state = {"running": False, "done": 0, "total": 0, "skipped": 0, "items": [], "at": 0, "error": ""}
+        self.base = {}  # 종목코드: [날짜, 그날 종가의 이격율]
+        self.load_gaps()
 
     def today(self):
         return datetime.now(KST).strftime("%Y%m%d")
@@ -179,18 +179,34 @@ class Search:
         live = now.weekday() < 5 and 535 <= now.hour * 60 + now.minute <= 940
         return {"code": code, "candles": saved[1], "live": live, "at": int(saved[0])}
 
-    # ---- 이틀 연속 하락 ----
-    def falls(self, ask):
+    # ---- 25일선 이격율이 낮은 종목 ----
+    def load_gaps(self):
+        try:
+            saved = json.loads(GAP_FILE.read_text(encoding="utf-8"))
+            self.base = saved["base"]
+            self.state.update(items=saved["items"], at=saved["at"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass  # 처음이거나 파일이 깨졌으면 새로 조회한다.
+
+    def save_gaps(self):
+        with self.lock:
+            text = json.dumps({"base": self.base, "items": self.state["items"], "at": self.state["at"]}, ensure_ascii=False)
+        new = GAP_FILE.with_suffix(".tmp")
+        new.write_text(text, encoding="utf-8")
+        new.replace(GAP_FILE)
+
+    def gaps(self, ask):
         with self.lock:
             old = time.time() - self.state["at"] > FRESH_SECONDS
             if not self.state["running"] and (ask.get("refresh") or (ask.get("open") and old)):
                 self.state = {**self.state, "running": True, "done": 0, "total": 0, "skipped": 0, "error": ""}
                 threading.Thread(target=self.scan, daemon=True).start()
-            return {**self.state, "drop": DROP}
+            return dict(self.state)
 
     def scan(self):
         try:
-            result = {"items": self.collect(), "at": int(time.time())}
+            self.collect()
+            result = {"at": int(time.time())}
         except KiwoomError as error:
             result = {"error": str(error)}
         except Exception as error:
@@ -198,6 +214,10 @@ class Search:
             result = {"error": "종목을 찾는 중 프로그램 오류가 났습니다."}
         with self.lock:
             self.state = {**self.state, **result, "running": False}
+        try:
+            self.save_gaps()
+        except OSError as error:
+            print("이격율 결과를 저장하지 못했습니다:", error)
 
     def candidates(self):
         """오늘(장 시작 전이면 마지막 거래일) 많이 내린 종목. 하락률이 큰 순서로 온다."""
@@ -212,30 +232,74 @@ class Search:
             raise KiwoomError("하락률 순위가 예상과 다르게 왔습니다. 이 메시지를 Claude에게 알려주세요.")
         return {short_code(field(r, "stk_cd")): str(field(r, "stk_nm")) for r in rows if rate(r) <= near}
 
-    def collect(self):
-        stocks, items, failed, last = self.candidates(), [], 0, None
-        with self.lock:
-            self.state["total"] = len(stocks)
-        for done, (code, name) in enumerate(stocks.items(), 1):
+    def funds(self):
+        """코스피 목록에 섞여 있을 수 있는 ETF·ETN 코드"""
+        codes = set()
+        for market in ("8", "60"):
+            try:
+                _, rows = self.trader.read(lambda t: kiwoom.read_pages(
+                    t, "ka10099", "/api/dostk/stkinfo", {"mrkt_tp": market}, "list"))
+                codes |= {short_code(field(row, "code")) for row in rows}
+            except KiwoomError:
+                pass  # 구분하지 못하면 빼지 않고 함께 조회한다.
+        return codes
+
+    def candles(self, code):
+        body = {"stk_cd": code, "base_dt": self.today(), "upd_stkpc_tp": "1"}  # 1: 액면분할 등을 반영한 가격
+        for attempt in (1, 2):
             time.sleep(self.trader.gap)  # 잠금 밖에서 쉬어야 그 사이에 주문이 먼저 처리된다.
-            body = {"stk_cd": code, "base_dt": self.today(), "upd_stkpc_tp": "1"}  # 1: 액면분할 등을 반영한 가격
-            for attempt in (1, 2):
-                try:
-                    data, _ = self.trader.read(lambda t: kiwoom.call(t, "ka10081", "/api/dostk/chart", body))
-                    drops = two_drops(field(data, "stk_dt_pole_chart_qry"))
-                    if drops:
-                        items.append({"code": code, "name": name, **drops})
-                    break
-                except KiwoomError as error:
-                    last = error
-                    if attempt == 1:
-                        time.sleep(1.5)
-                    else:
-                        failed += 1
-            if failed == done == 3:  # 처음부터 계속 실패하면 끝까지 시도하지 않는다.
-                raise last
+            try:
+                data, _ = self.trader.read(lambda t: kiwoom.call(t, "ka10081", "/api/dostk/chart", body))
+                return daily_candles(field(data, "stk_dt_pole_chart_qry"))
+            except KiwoomError:
+                if attempt == 2:
+                    raise
+                time.sleep(1.5)
+
+    def collect(self):
+        funds = self.funds()
+        stocks = {s["code"]: s for s in self.load_stocks() if s["code"] not in funds}
+        falling = self.candidates()
+        # 기준일: 종가가 정해진 마지막 거래일. 장중이면 전 거래일이다.
+        dates, now = [c[0] for c in self.candles("005930")], datetime.now(KST)
+        live = dates[-1] == self.today() and now.hour * 60 + now.minute < (1000 if now.month == 11 else 940)
+        final = dates[-2] if live else dates[-1]
+        with self.lock:
+            found = {i["code"]: i for i in self.state["items"] if i["code"] in stocks}
+
+        def needed(code):
+            date, gap = self.base.get(code, ("", None))
+            if date != final or code in found:
+                return True
+            return gap is not None and gap <= (WATCH if live else GAP) or (live and code in falling)
+
+        # 목록에 있던 종목, 오늘 크게 내린 종목, 이격율이 낮던 종목부터 봐서 결과가 빨리 나오게 한다.
+        order = sorted(filter(needed, stocks), key=lambda c: (
+            c not in found, c not in falling, (self.base.get(c) or ("", None))[1] or 0))
+        failed = streak = 0
+        with self.lock:
+            self.state["total"] = len(order)
+        for done, code in enumerate(order, 1):
+            try:
+                candles = self.candles(code)
+                streak = 0
+                # 기준일에 거래가 없던 종목은 거래정지로 보고 뺀다.
+                trading = candles[-1][0] >= final
+                gap = gap_at(candles) if trading else None
+                self.base[code] = [final, gap_at([c for c in candles if c[0] <= final]) if trading else None]
+                if gap is not None and gap <= GAP:
+                    found[code] = {**stocks[code], "price": candles[-1][4], "gap": round(gap, 2),
+                                   "rate": round((candles[-1][4] / candles[-2][4] - 1) * 100, 2)}
+                else:
+                    found.pop(code, None)
+            except KiwoomError:
+                failed, streak = failed + 1, streak + 1
+                found.pop(code, None)
+                if streak == 5:  # 계속 실패하면 멈춘다. 다시 찾으면 남은 종목부터 이어서 본다.
+                    raise
             with self.lock:
-                self.state.update(done=done, skipped=failed)
-        if stocks and failed == len(stocks):
-            raise last
-        return sorted(items, key=lambda i: i["total"])
+                self.state.update(done=done, skipped=failed, items=sorted(found.values(), key=lambda i: i["gap"]))
+            if done % 200 == 0:
+                self.save_gaps()
+        with self.lock:
+            self.state["items"] = sorted(found.values(), key=lambda i: i["gap"])

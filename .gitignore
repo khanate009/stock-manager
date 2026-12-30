@@ -4,3 +4,4 @@
 *secretkey*
 __pycache__/
 orders-*.jsonl
+gaps-cache.*

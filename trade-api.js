@@ -19,7 +19,7 @@ async function cloudApi(action, body) {
   const made = await box().insert({ id, action, body });
   // 응답만 끊겼을 수도 있으니, 주문이면 아래에서 요청이 남아 있는지 확인한다.
   if (made.error && !sending) throw new Error('인터넷 연결이나 로그인을 확인하고 새로고침하세요.');
-  const picked = Date.now() + (['chart', 'daily', 'find', 'stocks'].includes(action) ? 8000 : 15000), end = Date.now() + 90000;
+  const picked = Date.now() + (['chart', 'daily', 'find', 'stocks', 'gaps'].includes(action) ? 8000 : 15000), end = Date.now() + 90000;
   while (Date.now() < end) {
     await pause(700);
     const { data, error } = await box().select('status,result').eq('id', id).maybeSingle();

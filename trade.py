@@ -217,7 +217,7 @@ def make_routes(trader):
         "orders": lambda _: {"items": trader.open_orders()},
         "preview": trader.preview, "preview-cancel": lambda ask: trader.preview_cancel(ask.get("no")),
         "confirm": lambda ask: trader.confirm(str(ask.get("id"))),
-        "find": finder.find, "falls": finder.falls, "chart": finder.chart, "daily": finder.daily, "stocks": finder.all_stocks,
+        "find": finder.find, "gaps": finder.gaps, "chart": finder.chart, "daily": finder.daily, "stocks": finder.all_stocks,
     }
 
 

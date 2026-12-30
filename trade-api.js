@@ -19,7 +19,7 @@ async function cloudApi(action, body) {
   const made = await box().insert({ id, action, body });
   // 응답만 끊겼을 수도 있으니, 주문이면 아래에서 요청이 남아 있는지 확인한다.
   if (made.error && !sending) throw new Error('인터넷 연결이나 로그인을 확인하고 새로고침하세요.');
-  const picked = Date.now() + 15000, end = Date.now() + 90000;
+  const picked = Date.now() + (['chart', 'find', 'stocks'].includes(action) ? 8000 : 15000), end = Date.now() + 90000;
   while (Date.now() < end) {
     await pause(700);
     const { data, error } = await box().select('status,result').eq('id', id).maybeSingle();
@@ -33,7 +33,7 @@ async function cloudApi(action, body) {
     if (Date.now() > picked && data?.status === 'pending') {
       // PC가 아직 가져가지 않은 요청을 지우면 나중에 실행되지 않는다.
       const gone = await box().delete().eq('id', id).eq('status', 'pending').select('id');
-      if (gone.data?.length) throw new Error('PC의 주문 프로그램이 응답하지 않습니다. PC와 검은 창이 켜져 있는지 확인하세요.' + (sending ? ' 이 주문은 보내지 않았습니다.' : ''));
+      if (gone.data?.length) throw Object.assign(new Error('PC의 주문 프로그램이 응답하지 않습니다. PC와 검은 창이 켜져 있는지 확인하세요.' + (sending ? ' 이 주문은 보내지 않았습니다.' : '')), { offline: true });
     }
   }
   throw new Error(sending ? '주문 결과를 확인하지 못했습니다. 주문이 들어갔을 수 있으니 다시 누르지 말고 영웅문에서 먼저 확인하세요.' : 'PC의 응답이 너무 늦습니다. 잠시 뒤 새로고침하세요.');

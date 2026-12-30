@@ -63,6 +63,7 @@ def day_chart(rows):
     if not minutes:
         raise KiwoomError("이 종목의 분봉이 없습니다. 거래가 없었거나 거래정지일 수 있습니다.")
     date = max(minutes)[:8]
+    earlier = [s for s in minutes if s[:8] < date and s[8:12] <= "1630"]
     bars = [(int(s[8:10]) * 60 + int(s[10:12]), bar) for s, bar in sorted(minutes.items()) if s[:8] == date]
     # 평소에도 첫 거래가 10시 이후인 종목이 있어서 날짜까지 함께 본다. 수능일은 마감도 한 시간 늦다.
     start = 600 if bars[0][0] >= 600 and opens_late(date) else 540
@@ -80,6 +81,7 @@ def day_chart(rows):
             volumes[level * step] = volumes.get(level * step, 0) + volume / len(levels)
     opening = [b for m, b in bars if m < start + OPENING]
     return {
+        "prev": minutes[max(earlier)][3] if earlier else None,  # 전 거래일 종가
         "date": date, "start": start, "end": max(930, bars[-1][0] // 5 * 5),
         "candles": [[m, *c] for m, c in sorted(candles.items())],
         "opening": {"high": max(b[1] for b in opening), "low": min(b[2] for b in opening)} if opening else None,
@@ -97,10 +99,7 @@ class Search:
         return datetime.now(KST).strftime("%Y%m%d")
 
     # ---- 이름·코드 검색 ----
-    def find(self, ask):
-        word = "".join(str(ask.get("word", "")).split()).upper()
-        if not word:
-            raise KiwoomError("종목 이름이나 코드를 입력하세요.")
+    def load_stocks(self):
         if self.stocks_day != self.today():
             found = {}
             for market, name in (("0", "코스피"), ("10", "코스닥")):
@@ -110,8 +109,18 @@ class Search:
                     found[short_code(field(row, "code"))] = (str(field(row, "name")), name)
             self.stocks = [{"code": c, "name": n, "market": m} for c, (n, m) in found.items()]
             self.stocks_day = self.today()
+        return self.stocks
+
+    def all_stocks(self, ask):
+        """웹사이트가 저장해 두고 PC가 꺼졌을 때 쓰는 전체 종목 목록"""
+        return {"items": self.load_stocks()}
+
+    def find(self, ask):
+        word = "".join(str(ask.get("word", "")).split()).upper()
+        if not word:
+            raise KiwoomError("종목 이름이나 코드를 입력하세요.")
         ranked = []
-        for stock in self.stocks:
+        for stock in self.load_stocks():
             name = "".join(stock["name"].split()).upper()
             if word in name or stock["code"].startswith(word):
                 exact = word in (name, stock["code"])

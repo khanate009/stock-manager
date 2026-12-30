@@ -5,3 +5,5 @@ window.SUPABASE_CONFIG = {
   url: 'https://jzprjulezxawkdhqpvio.supabase.co',
   key: 'sb_publishable_aIuJr3cO39CaMXQqvuPpYw_GZvSdmSC'
 };
+// PC에 연결되지 않을 때 5분봉을 대신 받는 주소. 빈 문자열이면 쓰지 않는다. (응답 형식은 api/chart.js 참고)
+window.CHART_FALLBACK_URL = location.hostname.endsWith('.vercel.app') ? '/api/chart' : 'https://stock-manager-roan-nine.vercel.app/api/chart';

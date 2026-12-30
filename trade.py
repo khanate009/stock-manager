@@ -217,7 +217,7 @@ def make_routes(trader):
         "orders": lambda _: {"items": trader.open_orders()},
         "preview": trader.preview, "preview-cancel": lambda ask: trader.preview_cancel(ask.get("no")),
         "confirm": lambda ask: trader.confirm(str(ask.get("id"))),
-        "find": finder.find, "falls": finder.falls, "chart": finder.chart, "stocks": finder.all_stocks,
+        "find": finder.find, "falls": finder.falls, "chart": finder.chart, "daily": finder.daily, "stocks": finder.all_stocks,
     }
 
 
@@ -230,6 +230,7 @@ def make_handler(routes, port):
                              ("/day-chart.js", "day-chart.js", "text/javascript"),
                              ("/chart-source.js", "chart-source.js", "text/javascript"),
                              ("/similar.js", "similar.js", "text/javascript"),
+                             ("/daily-chart.js", "daily-chart.js", "text/javascript"),
                              ("/config.js", "config.js", "text/javascript")):
         text = (HERE / name).read_text(encoding="utf-8").replace("__PAGE_KEY__", page_key)
         pages[path] = (text.encode(), kind)

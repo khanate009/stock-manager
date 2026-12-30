@@ -24,7 +24,7 @@
         <button id="again" disabled>새로고침</button>
       </div>
       <p id="chartFail" role="alert" hidden></p>
-      <div id="chart"></div>
+      <div id="chart" class="chart"></div>
       <p class="note" id="chartNote"></p>
       <details><summary>표로 보기</summary><div class="scroll" id="chartTable"></div></details>
     </div>
@@ -34,12 +34,23 @@
     <p class="note" id="fallNote" role="status"></p>
     <div class="scroll" id="falls"></div>
     <p class="note">코스피·코스닥 종목의 최근 두 거래일을 봅니다 (ETF·ETN 제외). 장중에는 오늘 현재가로 계산하므로 결과가 바뀔 수 있습니다. 매수 추천이 아닙니다.</p>
+    <div id="dailyBox">
+      <div class="row between"><h2 id="dailyTitle">일봉 차트</h2><button id="dailyAgain" disabled>새로고침</button></div>
+      <p id="dailyNow"></p>
+      <p class="note" id="dailyAt"></p>
+      <p class="legend"><span><i class="maKey"></i>25일선 <b id="maNow"></b></span><span><i class="bandKey"></i>볼린저밴드(20일, 2배) <b id="bandNow"></b></span></p>
+      <p id="dailyFail" role="alert" hidden></p>
+      <div id="daily" class="chart"></div>
+      <p class="note" id="dailyNote"></p>
+      <details><summary>표로 보기</summary><div class="scroll tall" id="dailyTable"></div></details>
+    </div>
   </section>
 </main>
 <script>const KEY = '__PAGE_KEY__';</script>
 <script src="config.js"></script>
 <script src="trade-api.js"></script>
 <script src="day-chart.js"></script>
+<script src="daily-chart.js"></script>
 <script src="similar.js"></script>
 <script src="chart-source.js"></script>
 <script>
@@ -49,6 +60,8 @@ const pick = s => {
   const b = button('', async () => { openChart(s); $('chartBox').scrollIntoView({ block: 'start' }); });
   b.className = 'name'; b.title = '차트 보기'; b.append(named(s)); return b;
 };
+// 하락 종목을 누르면 바로 아래 일봉을 연다. 위쪽 5분봉도 같은 종목으로 바뀐다.
+const pickFall = s => { const b = pick(s); b.title = '일봉 보기'; b.onclick = () => { openChart(s); $('dailyBox').scrollIntoView({ block: 'start' }); }; return b; };
 const day = d => `${+d.slice(4, 6)}/${+d.slice(6, 8)}`;
 const list = (items, note) => {
   $('findNote').textContent = note;
@@ -116,7 +129,7 @@ function openChart(stock) {
   shown = stock; clearChart('차트를 불러오는 중…');
   $('chartOrder').disabled = $('again').disabled = false; $('chartTitle').textContent = `${stock.name} (${stock.code}) 5분봉`;
   $('chartOrder').onclick = () => { location.href = 'trade.html?code=' + stock.code; };
-  updateChart();
+  updateChart(); openDaily(stock);
 }
 async function updateChart() {
   clearTimeout(chartTimer);
@@ -157,16 +170,51 @@ function drawChart(stock, { chart: c, source, reason }) {
   table($('chartTable'), ['시간', '시가', '고가', '저가', '종가', '거래량'], c.candles.map(x => [clock(x[0]), ...x.slice(1).map(n => n.toLocaleString('ko-KR'))]).reverse(), '');
 }
 $('market').onchange = () => { if ($('word').value.trim()) $('find').requestSubmit(); };
-$('every').onchange = () => { localStorage.setItem(EVERY, $('every').value); updateChart(); };
+$('every').onchange = () => { localStorage.setItem(EVERY, $('every').value); updateChart(); updateDaily(); };
 $('again').onclick = () => run($('again'), async () => { resetPc(); await updateChart(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) updateChart(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { updateChart(); updateDaily(); } });
+// ---- 일봉 ----
+let dailyStock = null, dailyTimer, dailySource = '', dailyTurn = 0;
+function openDaily(stock) {
+  dailyStock = stock; dailySource = ''; $('dailyAgain').disabled = false; $('dailyTitle').textContent = `${stock.name} (${stock.code}) 일봉`;
+  for (const id of ['dailyNow', 'dailyAt', 'maNow', 'bandNow', 'dailyNote', 'dailyTable']) $(id).replaceChildren();
+  $('dailyFail').hidden = true; drawEmptyChart($('daily'), '차트를 불러오는 중…', true); updateDaily();
+}
+async function updateDaily() {
+  clearTimeout(dailyTimer); if (document.hidden || !dailyStock) return;
+  const stock = dailyStock, mine = ++dailyTurn, every = Number($('every').value); let wait = every && Math.max(every, 60);
+  try {
+    const got = await getChart(stock, dailySource === 'pc', 'daily'); if (mine !== dailyTurn) return;
+    dailySource = got.source; showDaily(stock, got); if (!got.chart.live) wait = 0;
+  } catch (e) {
+    if (mine !== dailyTurn) return;
+    if (!dailySource) drawEmptyChart($('daily'), '차트를 불러오지 못했습니다.', true);
+    $('dailyFail').textContent = `${dailySource ? '일봉을 갱신하지 못했습니다. 아래는 마지막으로 받은 차트입니다.' : '일봉을 불러오지 못했습니다.'}\n${e.message}`;
+    $('dailyFail').hidden = false; $('dailyAgain').textContent = '다시 시도';
+  }
+  if (wait) dailyTimer = setTimeout(updateDaily, wait * 1000);
+}
+function showDaily(stock, { chart: c, source, reason }) {
+  const days = drawDailyChart($('daily'), c, stock.name), last = days.at(-1), backup = source === 'backup', price = n => Math.round(n).toLocaleString('ko-KR');
+  $('dailyFail').hidden = true; $('dailyAgain').textContent = '새로고침';
+  const now = document.createElement('strong'), gap = document.createElement('span'); now.textContent = won(last.c);
+  gap.textContent = last.gap == null ? '25일선 이격율 계산 불가 (상장 후 25일 미만)' : `25일선 이격율 ${rateText(last.gap)} (이격도 ${(100 + last.gap).toFixed(1)})`;
+  gap.className = last.gap > 0 ? 'up' : last.gap < 0 ? 'down' : ''; $('dailyNow').replaceChildren(now, ' ', gap);
+  $('dailyAt').textContent = `${ymd(last.date)}${c.live ? ' ' + new Date(c.at * 1000).toLocaleTimeString('ko-KR', { timeZone: 'Asia/Seoul' }) : ''} 기준 · ${backup ? `예비 시세(Yahoo Finance, ${c.delay ? `약 ${c.delay}분 ` : ''}지연)` : '키움 시세(내 PC)'}`;
+  $('maNow').textContent = last.ma == null ? '-' : price(last.ma); $('bandNow').textContent = last.top == null ? '-' : `${price(last.bottom)} ~ ${price(last.top)}`;
+  $('dailyNote').textContent = `최근 ${days.length}거래일입니다. 이격율은 종가가 25일선보다 몇 % 위(+)나 아래(-)에 있는지입니다. 가격대별 거래량은 일봉으로 계산한 추정치입니다.` + (backup ? ` 늦은 시세이니 주문 가격은 주문 화면에서 다시 확인하세요. (${reason})` : '');
+  table($('dailyTable'), ['날짜', '시가', '고가', '저가', '종가', '거래량', '25일선', '이격율', '밴드 상단', '밴드 하단'], days.map(d => [ymd(d.date), price(d.o), price(d.h), price(d.l), price(d.c), price(d.v), d.ma == null ? '-' : price(d.ma), d.gap == null ? '-' : [rateText(d.gap), d.gap], d.top == null ? '-' : price(d.top), d.bottom == null ? '-' : price(d.bottom)]).reverse(), '');
+}
+$('dailyAgain').onclick = () => run($('dailyAgain'), async () => { resetPc(); await updateDaily(); });
+drawEmptyChart($('daily'), '종목을 고르거나 검색하세요.', true);
 function show(s) {
   if (s.at) {
     const [now, before] = s.items[0]?.days || [];
     table($('falls'), ['종목', '현재가', before ? day(before.date) : '', now ? day(now.date) : '', '이틀 합계', ''],
-      s.items.map(i => [pick(i), won(i.price), [sign(i.days[1].rate) + '%', -1], [sign(i.days[0].rate) + '%', -1], [sign(i.total) + '%', -1], order(i.code)]),
+      s.items.map(i => [pickFall(i), won(i.price), [sign(i.days[1].rate) + '%', -1], [sign(i.days[0].rate) + '%', -1], [sign(i.total) + '%', -1], order(i.code)]),
       '조건에 맞는 종목이 없습니다.');
   }
+  if (s.at && !s.running && s.items.length && !dailyStock) openDaily(s.items[0]);
   const skipped = s.skipped ? ` 조회하지 못한 종목 ${s.skipped}개는 빠졌습니다.` : '';
   $('fallNote').textContent = s.running ? (s.total ? `확인 중… ${s.done}/${s.total}` : '많이 내린 종목을 찾는 중…')
     : s.error ? `찾지 못했습니다. ${s.error}`
@@ -175,7 +223,7 @@ function show(s) {
 async function falls(ask) {
   await connect();
   let s = await api('falls', ask); show(s);
-  while (s.running) { await pause(2500); s = await api('falls'); show(s); }
+  while (s.running) { await pause(2500); await saving; s = await api('falls'); show(s); }
 }
 const look = ask => run($('refresh'), async () => {
   say(''); $('fallNote').textContent = 'PC에 연결 중…';

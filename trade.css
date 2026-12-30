@@ -22,20 +22,25 @@ dl { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin:0 0 12px
 #warn { color:var(--up); font-size:14px; white-space:pre-line; }
 a { color:var(--accent); } nav { display:flex; flex-wrap:wrap; gap:14px; align-items:center; }
 button.name { border:0; padding:0; background:none; text-align:left; text-decoration:underline; text-underline-offset:3px; }
-#chart { position:relative; } #chart svg { display:block; width:100%; touch-action:pan-y; }
-#chart text { fill:var(--sub); font-size:11px; font-variant-numeric:tabular-nums; } #chart text.strong { fill:var(--ink); font-weight:600; }
-#chart .grid { stroke:var(--line); } #chart .rise { fill:var(--up); stroke:var(--up); } #chart .fall { fill:var(--down); stroke:var(--down); }
-#chart .flat { fill:var(--sub); stroke:var(--sub); } #chart .profile { fill:var(--sub); opacity:.45; } #chart .profile.on { opacity:.9; }
-#chart .opening { stroke:var(--ink); stroke-width:1.5; stroke-dasharray:6 4; } #chart .cross { stroke:var(--sub); }
-#chart .halo { stroke:var(--card); stroke-width:4px; paint-order:stroke; stroke-linejoin:round; }
-#tip { position:absolute; top:0; pointer-events:none; padding:8px 10px; border:1px solid var(--line); border-radius:7px; background:var(--card); font-size:13px; white-space:pre; font-variant-numeric:tabular-nums; }
+.chart { position:relative; } .chart svg { display:block; width:100%; touch-action:pan-y; }
+.chart text { fill:var(--sub); font-size:11px; font-variant-numeric:tabular-nums; } .chart text.strong { fill:var(--ink); font-weight:600; }
+.chart .grid { stroke:var(--line); } .chart .rise { fill:var(--up); stroke:var(--up); } .chart .fall { fill:var(--down); stroke:var(--down); }
+.chart .flat { fill:var(--sub); stroke:var(--sub); } .chart .profile { fill:var(--sub); opacity:.45; } .chart .profile.on { opacity:.9; }
+.chart .opening { stroke:var(--ink); stroke-width:1.5; stroke-dasharray:6 4; } .chart .cross { stroke:var(--sub); }
+.chart .halo { stroke:var(--card); stroke-width:4px; paint-order:stroke; stroke-linejoin:round; }
+.tip { position:absolute; top:0; pointer-events:none; padding:8px 10px; border:1px solid var(--line); border-radius:7px; background:var(--card); font-size:13px; white-space:pre; font-variant-numeric:tabular-nums; }
 details { margin-top:10px; } summary { cursor:pointer; font-size:14px; color:var(--sub); } #chartTable { max-height:320px; overflow:auto; }
-@media (prefers-color-scheme:dark) { #chart { --up:#e5534b; --down:#4d86e0; } }
+@media (prefers-color-scheme:dark) { .chart { --up:#e5534b; --down:#4d86e0; } }
 #found { max-height:260px; overflow:auto; } #chartBox { margin-top:18px; } #chartBox h2 { margin:0; } #chartPrice { margin:10px 0 0; } #now { font-size:24px; } #asOf { margin-top:2px; }
 #chartTools { margin:12px 0; } #chartFail { margin:12px 0; padding:12px; border:1px solid var(--line); border-radius:7px; white-space:pre-line; }
-#chart text.empty { font-size:14px; } #chart { min-height:484px; } #chartPrice { min-height:36px; } #asOf { min-height:20px; } @media (max-width:640px) { #chart { min-height:414px; } }
+.chart text.empty { font-size:14px; } .chart { min-height:484px; } #chartPrice { min-height:36px; } #asOf { min-height:20px; } @media (max-width:640px) { .chart { min-height:414px; } }
 #wordBox { position:relative; } #wordBox input { width:220px; }
 #hints { position:absolute; z-index:5; top:100%; left:0; width:min(300px,82vw); max-height:330px; overflow:auto; margin:4px 0 0; padding:4px; list-style:none; border:1px solid var(--line); border-radius:7px; background:var(--card); box-shadow:0 6px 20px #0003; }
 #hints li { display:flex; justify-content:space-between; gap:12px; align-items:baseline; padding:9px 8px; border-radius:5px; cursor:pointer; } #hints small { color:var(--sub); white-space:nowrap; }
 #hints li:hover,#hints li[aria-selected=true] { background:var(--bg); outline:1px solid var(--line); } #hints li.none { color:var(--sub); font-size:14px; cursor:default; background:none; outline:0; }
 @media (max-width:640px) { #find > label { order:1; } } /* 추천 목록이 검색 버튼을 가리지 않게 버튼을 검색창 옆에 둔다. */
+.chart .bandArea { fill:var(--sub); opacity:.1; } .chart .band { fill:none; stroke:var(--sub); stroke-width:1.25; } .chart .ma { fill:none; stroke:var(--ma); stroke-width:2; stroke-linejoin:round; } .chart .zero { stroke:var(--sub); stroke-dasharray:3 3; }
+#dailyBox { --ma:#a88b00; margin-top:18px; } #dailyBox h2 { margin:0; } #daily { min-height:574px; } #falls { max-height:300px; overflow:auto; } .tall { max-height:320px; overflow:auto; }
+#dailyNow { min-height:36px; margin:10px 0 0; } #dailyNow strong { font-size:24px; } #dailyAt { min-height:20px; margin-top:2px; } #dailyFail { margin:12px 0; padding:12px; border:1px solid var(--line); border-radius:7px; white-space:pre-line; }
+.legend { display:flex; flex-wrap:wrap; gap:4px 18px; margin:10px 0; font-size:13px; color:var(--sub); } .legend b { color:var(--ink); font-variant-numeric:tabular-nums; } .legend i { display:inline-block; width:18px; margin-right:6px; vertical-align:middle; } .maKey { height:0; border-top:2px solid var(--ma); } .bandKey { height:9px; border:solid var(--sub); border-width:1px 0; background:color-mix(in srgb,var(--sub) 12%,transparent); }
+@media (max-width:640px) { #daily { min-height:504px; } } @media (prefers-color-scheme:dark) { #dailyBox { --ma:#b29f1c; } }

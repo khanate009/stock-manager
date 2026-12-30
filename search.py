@@ -9,6 +9,7 @@ from kiwoom import KiwoomError, field, number
 KST = timezone(timedelta(hours=9))
 DROP = 5  # 하루 하락률 기준(%)
 FRESH_SECONDS = 300
+DAILY_BARS = 160  # 120일을 보여주고 앞쪽 이동평균을 계산할 만큼
 CHART_SECONDS = 3  # 여러 기기에서 같은 차트를 봐도 키움에는 이 간격으로만 묻는다.
 OPENING = 30  # 장 시작 후 최고·최저를 재는 시간(분)
 
@@ -88,9 +89,23 @@ def day_chart(rows):
         "step": step, "volumes": [[price, round(v)] for price, v in sorted(volumes.items())]}
 
 
+def daily_candles(rows):
+    """일봉을 오래된 날부터 [날짜, 시가, 고가, 저가, 종가, 거래량]으로 정리한다."""
+    days = {}
+    for row in rows:
+        close = abs(number(row, "cur_prc"))
+        if close:
+            # 거래정지일에는 시가·고가·저가가 0으로 온다.
+            first, high, low = (abs(number(row, k)) or close for k in ("open_pric", "high_pric", "low_pric"))
+            days[str(field(row, "dt"))] = [first, high, low, close, abs(number(row, "trde_qty"))]
+    if not days:
+        raise KiwoomError("이 종목의 일봉이 없습니다.")
+    return [[date, *days[date]] for date in sorted(days)[-DAILY_BARS:]]
+
+
 class Search:
     def __init__(self, trader):
-        self.charts = {}
+        self.charts, self.dailies = {}, {}
         self.trader, self.lock = trader, threading.Lock()
         self.stocks, self.stocks_day = [], ""
         self.state = {"running": False, "done": 0, "total": 0, "skipped": 0, "items": [], "at": 0, "error": ""}
@@ -148,6 +163,21 @@ class Search:
         live = now.weekday() < 5 and 535 <= minute <= (chart["start"] + 395 if today else 610)
         return {**chart, "code": code, "live": live, "at": int(saved[0]),
                 "openingDone": not today or minute >= chart["start"] + OPENING}
+
+    # ---- 일봉 ----
+    def daily(self, ask):
+        code = str(ask.get("code", "")).upper()
+        if not kiwoom.is_code(code):
+            raise KiwoomError("종목코드는 6자리입니다. 예: 005930")
+        saved = self.dailies.get(code)
+        if not saved or time.time() - saved[0] > CHART_SECONDS:
+            body = {"stk_cd": code, "base_dt": self.today(), "upd_stkpc_tp": "1"}
+            data, _ = self.trader.read(lambda t: kiwoom.call(t, "ka10081", "/api/dostk/chart", body))
+            saved = (time.time(), daily_candles(field(data, "stk_dt_pole_chart_qry")))
+            self.dailies = {code: saved}
+        now = datetime.now(KST)
+        live = now.weekday() < 5 and 535 <= now.hour * 60 + now.minute <= 940
+        return {"code": code, "candles": saved[1], "live": live, "at": int(saved[0])}
 
     # ---- 이틀 연속 하락 ----
     def falls(self, ask):

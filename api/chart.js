@@ -1,5 +1,5 @@
-// Vercel 함수: GET /api/chart?code=005930&market=코스피
-// PC에 연결되지 않을 때 쓰는 예비 5분봉. Yahoo Finance의 비공식 주소라 시세가 늦고, 예고 없이 막힐 수 있다.
+// Vercel 함수: GET /api/chart?code=005930&market=코스피 (일봉은 &type=day)
+// PC에 연결되지 않을 때 쓰는 예비 5분봉과 일봉. Yahoo Finance의 비공식 주소라 시세가 늦고, 예고 없이 막힐 수 있다.
 // 키나 로그인 정보는 쓰지 않는다. 응답 형식은 search.py의 chart()와 같다.
 const OPENING = 30, KST = 9 * 3600;
 
@@ -49,21 +49,30 @@ function convert(data, code, now = Date.now() / 1000) {
     at, delay: sameDay && today.minute <= start + 390 ? Math.round((now - at) / 60) : null };
 }
 
+function convertDaily(data, code, now = Date.now() / 1000) { // 형식은 search.py의 daily()와 같다.
+  const r = data?.chart?.result?.[0], q = r?.indicators?.quote?.[0], days = new Map();
+  if (!r?.timestamp || !q) return null;
+  r.timestamp.forEach((t, i) => { const v = [q.open[i], q.high[i], q.low[i], q.close[i]]; if (v[3] > 0) days.set(kst(t).date, [...v.map(p => Math.round(p || v[3])), q.volume[i] || 0]); });
+  if (!days.size) return null;
+  const m = r.meta || {}, at = m.regularMarketTime || Math.floor(now), minute = kst(now).minute, open = kst(at).date === kst(now).date;
+  return { code, candles: [...days].sort((a, b) => a[0] < b[0] ? -1 : 1).slice(-160).map(([d, v]) => [d, ...v]), live: open && minute >= 535 && minute <= 960, at, delay: open && minute <= 930 ? Math.round((now - at) / 60) : null };
+}
+
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   const code = String(req.query.code || '').toUpperCase(), market = String(req.query.market || '');
   if (req.method !== 'GET' || !/^[0-9A-Z]{6}$/.test(code)) return res.status(400).json({ error: '종목코드는 6자리입니다. 예: 005930' });
-  let failed = false;
+  const daily = req.query.type === 'day', bars = daily ? '일봉' : '5분봉'; let failed = false;
   for (const suffix of market === '코스닥' ? ['KQ', 'KS'] : ['KS', 'KQ']) {
     try {
-      const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${code}.${suffix}?interval=5m&range=1d`, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(4000) });
+      const r = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${code}.${suffix}?${daily ? 'interval=1d&range=1y' : 'interval=5m&range=1d'}`, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(4000) });
       if (r.status === 404) continue;
       if (!r.ok) { failed = true; continue; }
-      const chart = convert(await r.json(), code);
+      const chart = (daily ? convertDaily : convert)(await r.json(), code);
       if (chart) { res.setHeader('Cache-Control', 's-maxage=30'); return res.status(200).json(chart); }
     } catch { failed = true; }
   }
   res.setHeader('Cache-Control', 'no-store');
-  return failed ? res.status(502).json({ error: '예비 시세 서버도 응답하지 않습니다.' }) : res.status(404).json({ error: '예비 시세에 이 종목의 5분봉이 없습니다.' });
+  return failed ? res.status(502).json({ error: '예비 시세 서버도 응답하지 않습니다.' }) : res.status(404).json({ error: `예비 시세에 이 종목의 ${bars}이 없습니다.` });
 };
 module.exports.convert = convert;

@@ -1,7 +1,6 @@
 // 하루 5분봉 차트. 왼쪽은 가격대별 거래량, 아래는 시간별 거래량, 가로 점선은 장 시작 30분의 최고·최저.
 const clock = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const short = n => n >= 1e8 ? +(n / 1e8).toFixed(1) + '억' : n >= 1e4 ? +(n / 1e4).toFixed(n < 1e5 ? 1 : 0) + '만' : n.toLocaleString('ko-KR');
-let chartSpot = null; // 다시 그려도 보고 있던 위치를 유지한다.
 
 function drawDayChart(box, c, name) {
   const NS = 'http://www.w3.org/2000/svg', W = Math.max(300, box.clientWidth), narrow = W < 560;
@@ -11,7 +10,7 @@ function drawDayChart(box, c, name) {
   const high = Math.max(...c.candles.map(k => k[2])), low = Math.min(...c.candles.map(k => k[3]));
   const pad = Math.max((high - low) * .06, high * .001), y = p => bottom - (p - low + pad) / (high - low + pad * 2) * (bottom - top);
   const maxV = Math.max(1, ...c.candles.map(k => k[5])), maxP = Math.max(1, ...c.volumes.map(v => v[1]));
-  const key = box.dataset.code === c.code; box.dataset.code = c.code; if (!key) chartSpot = null;
+  const key = box.dataset.code === c.code; box.dataset.code = c.code; if (!key) box.spot = null;
 
   const svg = document.createElementNS(NS, 'svg');
   const add = (tag, at, text) => { const n = document.createElementNS(NS, tag); for (const k in at) n.setAttribute(k, at[k]); if (text != null) n.textContent = text; svg.append(n); return n; };
@@ -49,9 +48,9 @@ function drawDayChart(box, c, name) {
   }
 
   // 가리키는 곳의 값
-  const cross = add('line', { y1: top, y2: vBottom, class: 'cross', visibility: 'hidden' }), tip = document.createElement('div'); tip.id = 'tip'; tip.hidden = true;
+  const cross = add('line', { y1: top, y2: vBottom, class: 'cross', visibility: 'hidden' }), tip = document.createElement('div'); tip.className = 'tip'; tip.hidden = true;
   const spot = s => {
-    chartSpot = s; cross.setAttribute('visibility', 'hidden'); for (const b of bars) b.el.classList.remove('on');
+    box.spot = s; cross.setAttribute('visibility', 'hidden'); for (const b of bars) b.el.classList.remove('on');
     tip.hidden = !s; if (!s) return;
     let at;
     if (s.price != null) {
@@ -74,24 +73,25 @@ function drawDayChart(box, c, name) {
   svg.onpointermove = point; svg.onpointerdown = point; svg.onpointerleave = e => { if (e.pointerType === 'mouse') spot(null); };
   svg.onkeydown = e => {
     const move = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (e.key === 'Escape') spot(null); if (!move) return;
-    e.preventDefault(); const i = c.candles.findIndex(k => k[0] === chartSpot?.minute);
+    e.preventDefault(); const i = c.candles.findIndex(k => k[0] === box.spot?.minute);
     spot({ minute: c.candles[i < 0 ? c.candles.length - 1 : Math.max(0, Math.min(c.candles.length - 1, i + move))][0] });
   };
   const focused = box.contains(document.activeElement); box.replaceChildren(svg, tip); if (focused) svg.focus({ preventScroll: true });
-  spot(chartSpot);
+  spot(box.spot);
   box.redraw = () => drawDayChart(box, c, name);
 }
 // 차트가 없을 때 같은 크기의 빈 틀을 보여준다.
-function drawEmptyChart(box, message) {
-  const W = Math.max(300, box.clientWidth), narrow = W < 560, H = narrow ? 414 : 484, bottom = narrow ? 270 : 340, vBottom = bottom + 120;
+function drawEmptyChart(box, message, daily = false) {
+  const W = Math.max(300, box.clientWidth), narrow = W < 560, H = (narrow ? 414 : 484) + (daily ? 90 : 0), bottom = narrow ? 270 : 340, vBottom = bottom + (daily ? 104 : 120);
   const x0 = narrow ? 72 : 140, x1 = W - (narrow ? 52 : 66), NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
   const add = (tag, at, text) => { const n = document.createElementNS(NS, tag); for (const k in at) n.setAttribute(k, at[k]); if (text) n.textContent = text; svg.append(n); };
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('height', H); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', message);
   for (let i = 0; i < 5; i++) { const y = 24 + (bottom - 24) * i / 4; add('line', { x1: x0, x2: x1, y1: y, y2: y, class: 'grid' }); }
-  for (let m = 540; m <= 900; m += narrow ? 120 : 60) { const x = x0 + ((m - 540) / 5 + .5) * (x1 - x0) / 79; add('line', { x1: x, x2: x, y1: 24, y2: bottom, class: 'grid' }); add('text', { x, y: vBottom + 16, 'text-anchor': 'middle' }, clock(m)); }
+  if (!daily) for (let m = 540; m <= 900; m += narrow ? 120 : 60) { const x = x0 + ((m - 540) / 5 + .5) * (x1 - x0) / 79; add('line', { x1: x, x2: x, y1: 24, y2: bottom, class: 'grid' }); add('text', { x, y: vBottom + 16, 'text-anchor': 'middle' }, clock(m)); }
   add('line', { x1: x0, x2: x1, y1: vBottom, y2: vBottom, class: 'grid' });
-  add('text', { x: 0, y: 12 }, narrow ? '가격대별' : '가격대별 거래량'); add('text', { x: x1 + 6, y: 12 }, '가격(원)'); add('text', { x: x0, y: bottom + 32 }, '시간별 거래량(주)');
+  add('text', { x: 0, y: 12 }, narrow ? '가격대별' : '가격대별 거래량'); add('text', { x: x1 + 6, y: 12 }, '가격(원)'); add('text', { x: x0, y: bottom + 32 }, daily ? '날짜별 거래량(주)' : '시간별 거래량(주)');
+  if (daily) { add('text', { x: x0, y: vBottom + 24 }, '25일선 이격율(%)'); const mid = (vBottom + 32 + H - 24) / 2; add('line', { x1: x0, x2: x1, y1: mid, y2: mid, class: 'grid' }); }
   add('text', { x: (x0 + x1) / 2, y: bottom / 2 + 16, 'text-anchor': 'middle', class: 'empty halo' }, message);
-  box.replaceChildren(svg); chartSpot = null; box.redraw = () => drawEmptyChart(box, message);
+  box.replaceChildren(svg); box.spot = null; box.redraw = () => drawEmptyChart(box, message, daily);
 }
-addEventListener('resize', () => { const box = document.getElementById('chart'); if (box?.redraw && box.firstChild) box.redraw(); });
+addEventListener('resize', () => { for (const box of document.querySelectorAll('.chart')) if (box.redraw && box.firstChild) box.redraw(); });

@@ -213,10 +213,10 @@ const GAPS = 'gap-list';
 let gapTimer, gapBusy = false;
 function showGaps(s) {
   if (s.at || s.items.length) {
-    table($('gapList'), ['종목', '시장', '현재가', '전일대비', '이격율'], s.items.map(i => {
+    table($('gapList'), ['종목', '이격율', '현재가', '전일대비', '시장'], s.items.map(i => {
       const b = button('', async () => { choose({ code: i.code, name: i.name, market: i.market }); $('find').scrollIntoView({ block: 'center' }); });
       b.className = 'name'; b.title = '이 종목 검색'; b.append(named(i));
-      return [b, i.market, won(i.price), [rateText(i.rate), i.rate], [rateText(i.gap), i.gap]];
+      return [b, [rateText(i.gap), i.gap], won(i.price), [rateText(i.rate), i.rate], i.market];
     }), '조건에 맞는 종목이 없습니다.');
     // 줄의 아무 곳이나 눌러도 검색된다.
     for (const tr of $('gapList').querySelectorAll('tbody tr')) tr.onclick = e => { if (!e.target.closest('button')) tr.querySelector('button').click(); };

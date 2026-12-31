@@ -57,5 +57,5 @@ module.exports = async (req, res) => {
     const i = titles.findIndex(t => /주요\s*제품|영업의\s*현황|영업\s*현황/.test(t[1])), from = i < 0 ? doc.search(/사업의\s*내용<\/TITLE>/) : titles[i][0];
     res.setHeader('Cache-Control', 's-maxage=3600');
     return res.status(200).json({ ms: [t1 - t0, t2 - t1, Date.now() - t2], corps: corps.size, reports, size: doc.length, titles: titles.slice(0, 25).map(t => t[1]), section: doc.slice(from, i < 0 ? from + 60000 : Math.min(titles[i + 1]?.[0] ?? doc.length, from + 150000)) });
-  } catch (e) { return res.status(502).json({ error: /[가-힣]/.test(e.message) ? e.message : '전자공시 보고서를 읽지 못했습니다.' }); }
+  } catch (e) { return res.status(502).json({ error: /[가-힣]/.test(e.message) ? e.message : '전자공시 보고서를 읽지 못했습니다.', detail: String(e.stack).replaceAll(process.env.DART_API_KEY.trim(), '***').slice(0, 400) }); }
 };

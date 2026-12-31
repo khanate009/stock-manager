@@ -1,4 +1,4 @@
-// 하루 5분봉 차트. 왼쪽은 가격대별 거래량, 아래는 시간별 거래량, 가로 점선은 장 시작 30분의 최고·최저.
+// 하루 5분봉 차트. 왼쪽은 가격대별 거래량, 아래는 시간별 거래량, 가로 점선은 장 시작 30분의 최고·최저, 세로 점선은 그 30분이 끝나는 시각.
 const clock = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
 const short = n => n >= 1e8 ? +(n / 1e8).toFixed(1) + '억' : n >= 1e4 ? +(n / 1e4).toFixed(n < 1e5 ? 1 : 0) + '만' : n.toLocaleString('ko-KR');
 
@@ -45,6 +45,9 @@ function drawDayChart(box, c, name) {
     const mark = (p, word, dy) => { add('line', { x1: x0, x2: x1, y1: y(p), y2: y(p), class: 'opening' }); add('text', { x: x1 - 4, y: y(p) + dy, 'text-anchor': 'end', class: 'strong halo' }, `시초 30분 ${word} ${p.toLocaleString('ko-KR')}`); };
     if (c.opening.high === c.opening.low) mark(c.opening.high, '최고·최저', -6);
     else { mark(c.opening.high, '최고', -6); mark(c.opening.low, '최저', 15); }
+    // 30분이 끝나는 시각(보통 09:30). 바로 앞 봉까지가 최고·최저를 정하므로 두 봉 사이에 긋는다.
+    const until = c.start + 30, edge = x(until) - gap / 2;
+    add('line', { x1: edge, x2: edge, y1: top, y2: bottom, class: 'opening' }); add('text', { x: edge, y: top - 5, 'text-anchor': 'middle', class: 'strong halo' }, clock(until));
   }
 
   // 가리키는 곳의 값

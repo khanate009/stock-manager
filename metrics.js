@@ -77,3 +77,32 @@ function drawMetrics(box, m) {
     return g;
   }));
 }
+
+// 주요 매출 구성. api/revenue.js가 전자공시(DART) 보고서의 표를 읽어서 보낸다.
+async function getSales(code) {
+  let r, data;
+  try { r = await fetch(METRICS_URL.replace(/metrics$/, 'revenue') + '?' + new URLSearchParams({ code }), { signal: AbortSignal.timeout(45000) }); data = await r.json(); }
+  catch { throw new Error('매출 구성을 받지 못했습니다. 새로고침을 눌러 다시 시도하세요.'); }
+  if (!r.ok) throw new Error(data.error || '매출 구성을 받지 못했습니다.');
+  return data;
+}
+function drawSales(box, s) {
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const won = v => (v < 0 ? '-' : '') + bigWon(Math.abs(v)), link = el('a', '', 'DART에서 보고서 원문 보기'); link.href = s.url; link.target = '_blank'; link.rel = 'noopener';
+  const [, year, month] = s.report.match(/\((\d{4})\.(\d\d)\)/) || [], when = year ? `${year}년 ${+month}월${/사업보고서/.test(s.report) ? ' 결산 1년' : '까지 누적'}` : s.report;
+  if (!s.items) {
+    const p = el('p', 'note', '이 회사의 보고서에서 매출 구성표를 자동으로 읽지 못했습니다. 은행·보험·증권사는 원래 이런 표가 없습니다. '); p.append(link); box.replaceChildren(p); return;
+  }
+  // 큰 순서로 8개까지 보여주고 나머지는 합친다. 연결조정 같은 마이너스 줄은 막대 없이 맨 아래에 둔다.
+  const plus = s.items.filter(i => i.amount > 0), minus = s.items.filter(i => i.amount <= 0), rest = plus.length > 9 ? plus.slice(8) : [], sum = k => rest.reduce((n, i) => n + i[k], 0);
+  const rows = [...(rest.length ? plus.slice(0, 8) : plus), ...(rest.length ? [{ name: `그 외 ${rest.length}개`, note: rest.map(i => i.name).join(', '), amount: sum('amount'), percent: sum('percent') }] : []), ...minus], most = Math.max(...rows.map(i => i.percent));
+  const list = el('ul', 'sales');
+  for (const i of rows) {
+    const li = el('li'), head = el('div', 'metricHead'), name = el('span'), value = el('span', 'salesValue'); name.append(el('b', '', i.name)); if (i.note) name.append(el('small', '', i.note));
+    value.append(el('strong', '', i.percent.toLocaleString('ko-KR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%'), el('small', '', won(i.amount))); head.append(name, value); li.append(head);
+    if (i.amount > 0) { const track = el('div', 'bar'), fill = el('i'); fill.style.width = Math.max(i.percent / most * 100, .5) + '%'; track.append(fill); li.append(track); }
+    list.append(li);
+  }
+  const basis = { own: `모회사 매출만 나눈 표입니다. 자회사까지 더한 연결 매출은 ${s.real ? won(s.real) : '보고서에서 확인하세요'}${s.real ? '입니다' : ''}.`, gross: `계열사끼리 거래한 금액을 빼기 전 기준입니다.${s.real ? ` 실제 연결 매출은 ${won(s.real)}입니다.` : ''}`, unknown: '공식 매출액과 대조하지 못했습니다. 원문을 확인하세요.' }[s.basis];
+  const foot = el('p', 'note', `${when} · 합계 ${won(s.total)}. ${basis ? basis + ' ' : ''}`); foot.append(link); box.replaceChildren(list, foot);
+}

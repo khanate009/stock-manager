@@ -13,6 +13,7 @@
     <div class="row between"><p id="price"></p><button id="again" hidden>새로고침</button></div>
     <p class="note" id="note" role="status"></p>
     <p id="fail" role="alert" hidden></p>
+    <div id="salesBox" hidden><h2>주요 매출 구성</h2><div id="sales" role="status"></div></div>
     <div id="metrics"></div>
   </section>
 </main>
@@ -21,7 +22,12 @@
 <script>
 const at = id => document.getElementById(id), ask = new URLSearchParams(location.search);
 const stock = { code: (ask.get('code') || '').toUpperCase(), name: ask.get('name') || '', market: ask.get('market') || '' };
+async function showSales() {
+  at('salesBox').hidden = false; at('sales').textContent = '전자공시(DART) 보고서를 읽는 중…';
+  try { drawSales(at('sales'), await getSales(stock.code)); } catch (e) { at('sales').textContent = e.message; }
+}
 async function show() {
+  showSales();
   at('again').disabled = true; at('fail').hidden = true; at('note').textContent = '투자지표를 불러오는 중…';
   try {
     const m = await getMetrics(stock); drawMetrics(at('metrics'), m);

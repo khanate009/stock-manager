@@ -130,8 +130,10 @@ function readTable(table, before) {
     }
     rows = [...sum.values()];
   }
+  // 모든 줄의 첫 칸이 같으면(예: '철강제조업') 그 칸은 구분에 쓰지 않는다.
+  while (labels.length > 1 && rows.length > 2 && rows.every(r => r.names[0] === rows[0].names[0])) { labels.shift(); rows.forEach(r => r.names.shift()); }
   // '영업수익 100%' 아래에 부문을 적은 표는 그 줄이 합계다.
-  const isGrand = r => isTotal(r.names[0]) || rows.length > 1 && SALES.test(tight(r.names[0])) && Math.abs((r.percent ?? 0) - 100) < .5;
+  const isGrand = r => isTotal(r.names[0]) || rows.length > 1 && SALES.test(tight(r.names[0])) && (Math.abs((r.percent ?? 0) - 100) < .5 || rows.some(x => isTotal(x.names[0])));
   const grand = rows.filter(isGrand), rest = rows.filter(r => !isGrand(r));
   const close = (a, b) => Math.abs(a - b) <= Math.max(Math.abs(b) * .006, 3);
   // 세부 줄을 모두 더하거나 부문별 소계를 더해서, 표의 합계나 100%와 맞는 쪽만 믿는다.
@@ -140,7 +142,8 @@ function readTable(table, before) {
   const byGroup = list => { const out = [...new Set(list.map(r => r.names[0]))].map(n => { const own = list.filter(r => r.names[0] === n), sub = own.filter(r => r.names.some(isTotal)).at(-1); return sub ? { ...sub, names: [n] } : own.length === 1 ? own[0] : null; }); return out.every(Boolean) ? out : []; };
   for (let list of [rest.filter(leaf), ahead.filter(leaf), byGroup(rest), byGroup(ahead)]) {
     const add = l => l.reduce((n, r) => n + r.value, 0), sum = add(list), known = list.filter(r => r.percent != null), percents = known.reduce((n, r) => n + r.percent, 0); if (!list.length || !(sum > 0)) continue;
-    const match = grand.find(t => close(sum, t.value));
+    const parted = grand.length > 2 ? add(grand.slice(0, -1).filter(t => t.value > 0)) : null; // 합계를 내수·수출로 나눠 적은 표
+    const match = grand.find(t => close(sum, t.value)) || parted && close(sum, parted) && grand[0];
     // 다른 곳에 따로 적은 부문(예: 금융)이 빠져 비율 합이 100%가 안 되면, 줄마다 같은 전체 매출을 가리킬 때만 믿고 나머지를 한 줄로 보여준다.
     const whole = known.map(r => r.value / r.percent * 100), partial = !grand.length && list.length > 1 && known.length === list.length && percents >= 60 && percents < 98.5 && known.every(r => r.value > 0 && r.percent >= 1) && Math.max(...whole) / Math.min(...whole) < 1.02;
     if (!(grand.length ? match : partial || known.length === list.length && Math.abs(percents - 100) <= 1.5)) continue;
@@ -152,7 +155,7 @@ function readTable(table, before) {
     const gross = !partial && base === sum && final && final.value < sum * .994;
     const useful = labels.filter(i => !/매출유형|유형|용도|상표|브랜드|비고|회사|설명|특성|단위|승인|일자|날짜/.test(heads[i])), keep = useful.length ? useful : [0], first = keep[0];
     const parts = r => [...new Set(keep.map(i => r.names[i]).filter(x => x && !/^[-"〃]+$/.test(x) && !isTotal(x)))], many = n => new Set(list.filter(r => r.names[first] === n).map(r => parts(r).join())).size > 1;
-    if (list.length === 1 && SALES.test(tight(list[0].names.find(Boolean)))) continue;
+    if (list.some(r => /^(총|순|내부)매출액?$|^내부거래전/.test(tight(r.names.find(Boolean)))) || list.length === 1 && SALES.test(tight(list[0].names.find(Boolean)))) continue;
     const items = [];
     for (const r of list.filter(r => r.value)) {
       const p = parts(r), name = p[0] || r.names.find(Boolean), more = p.slice(1).join(' · '), split = more && many(r.names[first]);
@@ -180,7 +183,7 @@ function parse(doc, sales = {}) {
   }
   const real = sales.all || sales.own;
   for (const t of found) {
-    t.basis = !real ? 'unknown' : same(t.total, sales.all) ? 'all' : same(t.total, sales.own) ? sales.all ? 'own' : 'all' : t.gross && t.total > real && t.total < real * 2.5 ? 'gross' : 'other';
+    t.basis = !real ? 'unknown' : same(t.total, sales.all) ? 'all' : same(t.total, sales.own) || t.gross && t.total > sales.own && t.total < sales.own * 1.3 && !(t.total > sales.all) ? sales.all ? 'own' : 'all' : t.gross && t.total > real && t.total < real * 2.5 ? 'gross' : 'other';
     const plain = t.items.length < 2 || t.items.every(i => /^(제품|상품|용역|기타|수출|내수|국내|해외|서비스|재화)?(의)?\s*(매출|판매|제공)?(액)?$/.test(i.name));
     t.score = { all: 6, gross: 5, unknown: 4, own: 2, other: 0 }[t.basis] - (plain ? 1.5 : 0);
   }
@@ -194,12 +197,15 @@ module.exports = async (req, res) => {
   if (req.method !== 'GET' || !/^[0-9A-Z]{6}$/.test(code)) return res.status(400).json({ error: '종목코드는 6자리입니다. 예: 005930' });
   if (!process.env.DART_API_KEY) return res.status(503).json({ error: 'DART 인증키가 등록되지 않았습니다.' });
   try {
-    const t0 = Date.now(), corp = await corpOf(code), t1 = Date.now(); if (!corp) return res.status(404).json({ error: '전자공시에 없는 종목입니다.' });
-    const reports = await reportsOf(corp), t2 = Date.now(), pick = reports[+req.query.n || 0]; if (!pick) return res.status(404).json({ error: '최근 정기보고서가 없습니다.', reports });
-    const [doc, sales] = await Promise.all([documentOf(pick.id), salesOf(corp, pick.name)]), titles = [...doc.matchAll(/<TITLE[^>]*>([\s\S]*?)<\/TITLE>/g)].map(m => [m.index, m[1].replace(/<[^>]+>/g, '').trim()]);
-    
-    res.setHeader('Cache-Control', 'no-store');
-    return res.status(200).json({ ms: [t1 - t0, t2 - t1, Date.now() - t2], corps: corps.size, reports, size: doc.length, sales, result: parse(doc, sales), titles: titles.slice(0, 25).map(t => t[1]), section: sectionsOf(doc).join('\n').slice(0, 400000) });
-  } catch (e) { return res.status(502).json({ error: /[가-힣]/.test(e.message) ? e.message : '전자공시 보고서를 읽지 못했습니다.', detail: String(e.stack).replaceAll(process.env.DART_API_KEY.trim(), '***').slice(0, 400) }); }
+    const corp = await corpOf(code); if (!corp) return res.status(404).json({ error: '전자공시에 없는 종목입니다.' });
+    const reports = await reportsOf(corp); if (!reports.length) return res.status(404).json({ error: '최근에 낸 정기보고서가 없습니다.' });
+    // 가장 최근 보고서에서 읽지 못하면 최근 사업보고서를 한 번 더 본다.
+    let used = reports[0], result = null;
+    for (const report of new Set([reports[0], reports.find(r => /사업보고서/.test(r.name))].filter(Boolean))) {
+      const [doc, sales] = await Promise.all([documentOf(report.id), salesOf(corp, report.name)]); result = parse(doc, sales); if (result) { used = report; break; }
+    }
+    res.setHeader('Cache-Control', 's-maxage=21600');
+    return res.status(200).json({ code, report: used.name, url: `https://dart.fss.or.kr/dsaf001/main.do?rcpNo=${used.id}`, ...(result || { items: null }) });
+  } catch (e) { return res.status(502).json({ error: /[가-힣]/.test(e.message) ? e.message : '전자공시 보고서를 읽지 못했습니다.' }); }
 };
 Object.assign(module.exports, { parse, sectionsOf });

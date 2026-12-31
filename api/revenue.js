@@ -40,6 +40,16 @@ async function reportsOf(corp) {
   if (d.status === '013') return []; if (d.status !== '000') refuse(d.status);
   return d.list.map(r => ({ id: r.rcept_no, name: r.report_nm.trim() }));
 }
+// 공식 매출액(누적). 연결과 별도
+async function salesOf(corp, name) {
+  const m = name.match(/\((\d{4})\.(\d\d)\)/); if (!m) return {};
+  const kind = /사업보고서/.test(name) ? '11011' : /반기/.test(name) ? '11012' : +m[2] === 3 ? '11013' : '11014';
+  try {
+    const d = JSON.parse((await dart('fnlttSinglAcnt.json', { corp_code: corp, bsns_year: m[1], reprt_code: kind }, 8000)).toString()), out = {};
+    for (const r of d.list || []) if (/^(수익\(매출액\)|매출액?|영업수익|매출\s*및.*)$/.test(r.account_nm.trim())) { const v = +(r.thstrm_add_amount || r.thstrm_amount || '').replaceAll(',', ''); if (v > 0) out[r.fs_div === 'CFS' ? 'all' : 'own'] ||= v; }
+    return out;
+  } catch { return {}; }
+}
 async function documentOf(id) {
   const files = unzip(await dart('document.xml', { rcept_no: id }, 25000));
   return (files.find(f => f.name === id + '.xml') || files[0]).read();
@@ -49,9 +59,9 @@ async function documentOf(id) {
 const clean = x => x.replace(/<\/?(?:P|SPAN|BR|A|IMG|IMAGE|IMG-CAPTION|PGBRK|TITLE|TABLE|TABLE-GROUP|COLGROUP|COL|THEAD|TBODY|TFOOT|TR|TH|TD|TU|TE|SECTION-\d|LIBRARY|COVER|WARNING|EXTRACTION)(?:\s[^>]*)?\/?>/gi, ' ')
   .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;|&#160;/g, ' ').replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&cr;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
 const tight = x => x.replace(/\s+/g, '');
-const TOTAL = /^[<\[(【]?(?:단순|매출|총|연결|부문|사업부문)?(?:합계|총계|소계|계|total|총매출액|매출총계)(?:[\])>】(*※주].*)?$/i, isTotal = x => TOTAL.test(tight(x));
+const TOTAL = /^[<\[(【]?(?:단순|매출|총|연결|부문|사업부문)?(?:합계|총계|소계|계|total|총매출액|매출총계)(?:[\])>】(*※주].*)?$/i, isTotal = x => TOTAL.test(tight(x)) || /[가-힣)](?:합계|소계)(?:\(.*)?$/.test(tight(x)), SALES = /^[-·]?(?:순|총|연결)?(?:매출액?|영업수익)$/;
 // '건 설' → '건설', 주석 표시 '(주1)' '(*)' 는 뺀다.
-const label = x => x.replace(/\s*[(\[]\s*\*?\s*(?:주\s*\d*|\*+\d*|\d)\s*[)\]]|\*+\d*|※/g, '').replace(/(?<![가-힣])[가-힣](?: [가-힣])+(?![가-힣])/g, m => m.replaceAll(' ', '')).trim();
+const label = x => x.replace(/^[-·ㆍ•○]\s*/, '').replace(/\s*[(\[]\s*\*?\s*(?:주\s*\d*|\*+\d*|\d)\s*[)\]]|\*+\d*|※/g, '').replace(/(?<![가-힣])[가-힣](?: [가-힣])+(?![가-힣])/g, m => m.replaceAll(' ', '')).trim();
 const RATIO = /비중|비율|구성비|점유율|%/;
 // 합친 칸은 같은 칸 객체를 여러 자리에 넣는다.
 function gridOf(table) {
@@ -120,10 +130,13 @@ function readTable(table, before) {
     }
     rows = [...sum.values()];
   }
-  const grand = rows.filter(r => isTotal(r.names[0])), rest = rows.filter(r => !isTotal(r.names[0]));
+  // '영업수익 100%' 아래에 부문을 적은 표는 그 줄이 합계다.
+  const isGrand = r => isTotal(r.names[0]) || rows.length > 1 && SALES.test(tight(r.names[0])) && Math.abs((r.percent ?? 0) - 100) < .5;
+  const grand = rows.filter(isGrand), rest = rows.filter(r => !isGrand(r));
   const close = (a, b) => Math.abs(a - b) <= Math.max(Math.abs(b) * .006, 3);
   // 세부 줄을 모두 더하거나 부문별 소계를 더해서, 표의 합계나 100%와 맞는 쪽만 믿는다.
-  const leaf = r => !r.names.some(isTotal), firstTotal = rows.findIndex(r => isTotal(r.names[0])), ahead = firstTotal > 0 ? rows.slice(0, firstTotal) : [];
+  const depth = r => r.names.findIndex(isTotal), leaf = r => { const d = depth(r); return d < 0 || !rest.some(x => x !== r && depth(x) !== d && x.names.slice(0, d).join() === r.names.slice(0, d).join()); }; // 세부 줄이 없는 소계는 그 자체가 한 줄이다.
+  const firstTotal = rows.findIndex(isGrand), ahead = firstTotal > 0 ? rows.slice(0, firstTotal) : [];
   const byGroup = list => { const out = [...new Set(list.map(r => r.names[0]))].map(n => { const own = list.filter(r => r.names[0] === n), sub = own.filter(r => r.names.some(isTotal)).at(-1); return sub ? { ...sub, names: [n] } : own.length === 1 ? own[0] : null; }); return out.every(Boolean) ? out : []; };
   for (let list of [rest.filter(leaf), ahead.filter(leaf), byGroup(rest), byGroup(ahead)]) {
     const add = l => l.reduce((n, r) => n + r.value, 0), sum = add(list), known = list.filter(r => r.percent != null), percents = known.reduce((n, r) => n + r.percent, 0); if (!list.length || !(sum > 0)) continue;
@@ -137,12 +150,13 @@ function readTable(table, before) {
     if (final && final !== match && final.value > 0 && final.percent != null && Math.abs(final.percent - 100) < .5) { base = final.value; list = [...list, { names: labels.map((_, i) => i ? '' : '연결조정'), value: base - sum, percent: null }]; }
     if (known.some(r => Math.abs(r.value / base * 100 - r.percent) > 1.5)) continue;
     const gross = !partial && base === sum && final && final.value < sum * .994;
-    const useful = labels.filter(i => !/매출유형|유형|용도|상표|브랜드|비고|회사|설명|특성|단위/.test(heads[i])), keep = useful.length ? useful : [0], first = keep[0];
-    const parts = r => [...new Set(keep.map(i => r.names[i]).filter(x => x && !/^-+$/.test(x)))], many = n => new Set(list.filter(r => r.names[first] === n).map(r => parts(r).join())).size > 1;
+    const useful = labels.filter(i => !/매출유형|유형|용도|상표|브랜드|비고|회사|설명|특성|단위|승인|일자|날짜/.test(heads[i])), keep = useful.length ? useful : [0], first = keep[0];
+    const parts = r => [...new Set(keep.map(i => r.names[i]).filter(x => x && !/^[-"〃]+$/.test(x) && !isTotal(x)))], many = n => new Set(list.filter(r => r.names[first] === n).map(r => parts(r).join())).size > 1;
+    if (list.length === 1 && SALES.test(tight(list[0].names.find(Boolean)))) continue;
     const items = [];
     for (const r of list.filter(r => r.value)) {
       const p = parts(r), name = p[0] || r.names.find(Boolean), more = p.slice(1).join(' · '), split = more && many(r.names[first]);
-      const item = { name: label(split ? more : name), note: label(split ? name : more), amount: r.value * unit, percent: r.value / base * 100 }, twin = items.find(x => x.name === item.name && x.note === item.note);
+      const item = { name: label(split ? more : many(r.names[first]) ? name + ' (그 밖)' : name), note: label(split ? name : more), amount: r.value * unit, percent: r.value / base * 100 }, twin = items.find(x => x.name === item.name && x.note === item.note);
       if (twin) { twin.amount += item.amount; twin.percent += item.percent; } else items.push(item);
     }
     return { total: base * unit, gross: !!gross, period: heads[column].split('|')[0], items: items.sort((a, b) => b.amount - a.amount) };
@@ -154,15 +168,24 @@ function sectionsOf(doc) {
   const titles = [...doc.matchAll(/<TITLE\b[^>]*>([\s\S]*?)<\/TITLE>/gi)].map(m => ({ at: m.index, name: clean(m[1]) }));
   return [/주요\s*제품/, /매출\s*및\s*수주|매출에\s*관한/].flatMap(re => titles.map((t, i) => re.test(t.name) ? doc.slice(t.at, titles[i + 1]?.at ?? doc.length) : '').filter(Boolean));
 }
-function parse(doc) {
+// 표를 모두 읽은 뒤 공식 매출액(연결·별도)과 맞는 표를 고른다. sales: { all: 연결, own: 별도 }
+function parse(doc, sales = {}) {
+  const found = [], same = (a, b) => b > 0 && Math.abs(a / b - 1) <= .03;
   for (const s of sectionsOf(doc)) {
     let before = '';
     for (const part of s.split(/(<TABLE\b[\s\S]*?<\/TABLE>)/i)) {
-      const found = /^<TABLE/i.test(part) && readTable(part, before); if (found) return found;
+      const t = /^<TABLE/i.test(part) && readTable(part, before); if (t) found.push(t);
       before = (before + ' ' + clean(part)).slice(-300);
     }
   }
-  return null;
+  const real = sales.all || sales.own;
+  for (const t of found) {
+    t.basis = !real ? 'unknown' : same(t.total, sales.all) ? 'all' : same(t.total, sales.own) ? sales.all ? 'own' : 'all' : t.gross && t.total > real && t.total < real * 2.5 ? 'gross' : 'other';
+    const plain = t.items.length < 2 || t.items.every(i => /^(제품|상품|용역|기타|수출|내수|국내|해외|서비스|재화)?(의)?\s*(매출|판매|제공)?(액)?$/.test(i.name));
+    t.score = { all: 6, gross: 5, unknown: 4, own: 2, other: 0 }[t.basis] - (plain ? 1.5 : 0);
+  }
+  const best = found.filter(t => t.basis !== 'other').sort((a, b) => b.score - a.score)[0]; if (!best) return null; // 정렬은 순서를 지키므로 점수가 같으면 먼저 나온 표
+  const { score, gross, ...out } = best; return { ...out, real: sales.all || null };
 }
 
 module.exports = async (req, res) => {
@@ -173,10 +196,10 @@ module.exports = async (req, res) => {
   try {
     const t0 = Date.now(), corp = await corpOf(code), t1 = Date.now(); if (!corp) return res.status(404).json({ error: '전자공시에 없는 종목입니다.' });
     const reports = await reportsOf(corp), t2 = Date.now(), pick = reports[+req.query.n || 0]; if (!pick) return res.status(404).json({ error: '최근 정기보고서가 없습니다.', reports });
-    const doc = await documentOf(pick.id), titles = [...doc.matchAll(/<TITLE[^>]*>([\s\S]*?)<\/TITLE>/g)].map(m => [m.index, m[1].replace(/<[^>]+>/g, '').trim()]);
+    const [doc, sales] = await Promise.all([documentOf(pick.id), salesOf(corp, pick.name)]), titles = [...doc.matchAll(/<TITLE[^>]*>([\s\S]*?)<\/TITLE>/g)].map(m => [m.index, m[1].replace(/<[^>]+>/g, '').trim()]);
     
     res.setHeader('Cache-Control', 'no-store');
-    return res.status(200).json({ ms: [t1 - t0, t2 - t1, Date.now() - t2], corps: corps.size, reports, size: doc.length, result: parse(doc), titles: titles.slice(0, 25).map(t => t[1]), section: sectionsOf(doc).join('\n').slice(0, 400000) });
+    return res.status(200).json({ ms: [t1 - t0, t2 - t1, Date.now() - t2], corps: corps.size, reports, size: doc.length, sales, result: parse(doc, sales), titles: titles.slice(0, 25).map(t => t[1]), section: sectionsOf(doc).join('\n').slice(0, 400000) });
   } catch (e) { return res.status(502).json({ error: /[가-힣]/.test(e.message) ? e.message : '전자공시 보고서를 읽지 못했습니다.', detail: String(e.stack).replaceAll(process.env.DART_API_KEY.trim(), '***').slice(0, 400) }); }
 };
 Object.assign(module.exports, { parse, sectionsOf });

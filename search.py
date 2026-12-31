@@ -142,16 +142,17 @@ class Search:
                 time.sleep(pause)
 
     def market_list(self, market):
-        """코드와 이름이 모두 있는 줄만 쓴다."""
+        """종목코드: (이름, 상장주식수). 코드와 이름이 모두 있는 줄만 쓰고, 주식 수를 모르면 0이다."""
         rows = self.pages("ka10099", "/api/dostk/stkinfo", {"mrkt_tp": market}, "list")
-        return {short_code(row["code"]): str(row["name"]).strip() for row in rows if row.get("code") and row.get("name")}
+        count = lambda row: int(text) if (text := str(row.get("listCount") or "").strip()).isdecimal() else 0
+        return {short_code(row["code"]): (str(row["name"]).strip(), count(row)) for row in rows if row.get("code") and row.get("name")}
 
     def load_stocks(self):
         with self.list_lock:
             if self.stocks_day != self.today():
-                stocks = [{"code": code, "name": name, "market": label}
+                stocks = [{"code": code, "name": name, "market": label, "shares": shares}
                           for market, label in (("0", "코스피"), ("10", "코스닥"))
-                          for code, name in self.market_list(market).items() if kiwoom.is_code(code)]
+                          for code, (name, shares) in self.market_list(market).items() if kiwoom.is_code(code)]
                 if not stocks:
                     raise KiwoomError("키움이 종목 목록을 빈 채로 보냈습니다. 잠시 뒤 다시 시도하세요.")
                 self.stocks = list({s["code"]: s for s in stocks}.values())

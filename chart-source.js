@@ -2,7 +2,7 @@
 const KNOWN = { '삼성전자': '005930', '삼성전자우': '005935', 'SK하이닉스': '000660', 'LG에너지솔루션': '373220', '삼성바이오로직스': '207940', '현대차': '005380', '기아': '000270', '셀트리온': '068270', 'NAVER': '035420', '카카오': '035720', 'KB금융': '105560', '신한지주': '055550', '하나금융지주': '086790', 'POSCO홀딩스': '005490', '삼성물산': '028260', '현대모비스': '012330', 'LG화학': '051910', '삼성SDI': '006400', 'LG전자': '066570', 'SK텔레콤': '017670', 'KT': '030200', '한국전력': '015760', '삼성생명': '032830', '삼성전기': '009150', '두산에너빌리티': '034020', '한화에어로스페이스': '012450' };
 const KOSDAQ = { '에코프로비엠': '247540', '에코프로': '086520', '알테오젠': '196170', 'HLB': '028300', '레인보우로보틱스': '277810', '리가켐바이오': '141080', '클래시스': '214150', 'JYP Ent.': '035900', '펄어비스': '263750', '카카오게임즈': '293490', '셀트리온제약': '068760' };
 const LIST = 'stock-list';
-let pcDownUntil = 0, pcMisses = { chart: 0, daily: 0 }, pcError = '', saving = null;
+let pcDownUntil = 0, pcMisses = { chart: 0, daily: 0 }, pcError = '', saving = null, listRetried = false;
 const resetPc = () => { pcDownUntil = 0; pcMisses = { chart: 9, daily: 9 }; }; // 사용자가 다시 시도하면 PC부터 묻고, 안 되면 바로 예비 시세를 쓴다.
 const today = () => new Date().toLocaleDateString('sv');
 
@@ -19,7 +19,10 @@ let stockPool = savedList().items || basic;
 const hasAllStocks = () => stockPool !== basic;
 // PC가 켜져 있을 때 전체 종목을 하루 한 번 받아 둔다. 비슷한 종목은 이 목록에서 찾는다.
 const saveList = () => saving ||= (async () => {
-  if (savedList().day === today()) return;
+  const { day, items: old } = savedList();
+  // 상장주식수가 없는 예전 목록이면 PC를 업데이트했을 수 있으니 화면을 열 때 한 번 더 받는다.
+  if (day === today() && (old?.[0]?.shares != null || listRetried)) return;
+  listRetried = true;
   try {
     const { items } = await askPc('stocks', {}); if (!items.length) return;
     stockPool = items; localStorage.setItem(LIST, JSON.stringify({ day: today(), items }));

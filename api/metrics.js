@@ -1,6 +1,6 @@
 // Vercel 함수: GET /api/metrics?code=005930&market=코스피
 // 투자지표. Yahoo Finance의 비공식 주소에서 재무제표와 주가를 받아 직접 계산한다. 키나 로그인 정보는 쓰지 않는다.
-const FIELDS = { revenue: 'OperatingRevenue', op: 'OperatingIncome', net: 'NetIncome', equity: 'StockholdersEquity', allEquity: 'TotalEquityGrossMinorityInterest', debt: 'TotalLiabilitiesNetMinorityInterest', assetsNow: 'CurrentAssets', debtNow: 'CurrentLiabilities', shares: 'OrdinarySharesNumber', preferred: 'PreferredSharesNumber' };
+const FIELDS = { revenue: 'OperatingRevenue', op: 'OperatingIncome', net: 'NetIncome', equity: 'StockholdersEquity', allEquity: 'TotalEquityGrossMinorityInterest', debt: 'TotalLiabilitiesNetMinorityInterest', assetsNow: 'CurrentAssets', debtNow: 'CurrentLiabilities', shares: 'OrdinarySharesNumber', issued: 'ShareIssued', preferred: 'PreferredSharesNumber' };
 const DAY = 86400000, days = (a, b) => (Date.parse(b) - Date.parse(a)) / DAY;
 
 // { quarterly: [{ date, revenue, op, … }], annual: […] } 오래된 순서
@@ -19,6 +19,14 @@ function countShares(quarters, splits) {
   let n = preferred && most > last.shares * 1.02 && most <= last.shares + preferred * 1.05 ? most : last.shares;
   for (const s of splits) if (s.date * 1000 > Date.parse(last.date) + DAY) n *= s.numerator / s.denominator; // 재무제표 뒤에 액면분할·병합이 있었으면 맞춘다.
   return n;
+}
+// 키움의 상장주식수를 모를 때만 쓰는 추정치. 증권사 앱처럼 보통주만 센다. 우선주 종목은 추정할 수 없다.
+function estimateCap(list, price, code, splits) {
+  const issued = list.filter(q => q.issued > 0).slice(-5), last = issued.at(-1); if (!last || !code.endsWith('0')) return null;
+  const preferred = list.findLast(q => q.preferred != null)?.preferred || 0, least = Math.min(...issued.map(q => q.issued));
+  let n = preferred && last.issued - least >= preferred * .7 ? last.issued - preferred : last.issued;
+  for (const s of splits) if (s.date * 1000 > Date.parse(last.date) + DAY) n *= s.numerator / s.denominator;
+  return Math.round(n * price);
 }
 function calculate(statements, priceData, code) {
   const { quarterly: q, annual: y } = statements, r = priceData?.chart?.result?.[0], price = r?.meta?.regularMarketPrice;
@@ -43,6 +51,7 @@ function calculate(statements, priceData, code) {
   return {
     code, price: Math.round(price), at: r.meta.regularMarketTime || null,
     revenueTo: revenue && { date: revenue.date, kind: revenue.kind }, netTo: net && { date: net.date, kind: net.kind }, opTo: op && { date: op.date, kind: op.kind },
+    capEstimate: estimateCap(q.some(s => s.issued > 0) ? q : y, price, code, Object.values(r.events?.splits || {})),
     eps: perShare(net?.value), bps: perShare(own?.equity),
     per: net?.value > 0 ? ratio(price, perShare(net.value)) : null, loss: net ? net.value <= 0 : null,
     pbr: ratio(price, perShare(own?.equity)), psr: ratio(price, perShare(revenue?.value)),

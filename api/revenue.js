@@ -45,6 +45,126 @@ async function documentOf(id) {
   return (files.find(f => f.name === id + '.xml') || files[0]).read();
 }
 
+// ---- 표 읽기 ----
+const clean = x => x.replace(/<\/?(?:P|SPAN|BR|A|IMG|IMAGE|IMG-CAPTION|PGBRK|TITLE|TABLE|TABLE-GROUP|COLGROUP|COL|THEAD|TBODY|TFOOT|TR|TH|TD|TU|TE|SECTION-\d|LIBRARY|COVER|WARNING|EXTRACTION)(?:\s[^>]*)?\/?>/gi, ' ')
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;|&#160;/g, ' ').replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&cr;/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+const tight = x => x.replace(/\s+/g, '');
+const TOTAL = /^[<\[(【]?(?:단순|매출|총|연결|부문|사업부문)?(?:합계|총계|소계|계|total|총매출액|매출총계)(?:[\])>】(*※주].*)?$/i, isTotal = x => TOTAL.test(tight(x));
+// '건 설' → '건설', 주석 표시 '(주1)' '(*)' 는 뺀다.
+const label = x => x.replace(/\s*[(\[]\s*\*?\s*(?:주\s*\d*|\*+\d*|\d)\s*[)\]]|\*+\d*|※/g, '').replace(/(?<![가-힣])[가-힣](?: [가-힣])+(?![가-힣])/g, m => m.replaceAll(' ', '')).trim();
+const RATIO = /비중|비율|구성비|점유율|%/;
+// 합친 칸은 같은 칸 객체를 여러 자리에 넣는다.
+function gridOf(table) {
+  const g = []; let r = 0;
+  for (const [, tr] of table.matchAll(/<TR\b[^>]*>([\s\S]*?)<\/TR>/gi)) {
+    let c = 0; g[r] ||= [];
+    for (const [, , attr, body] of tr.matchAll(/<(T[DHUE])\b([^>]*)>([\s\S]*?)<\/\1>/gi)) {
+      while (g[r][c]) c++;
+      const span = k => Math.min(+(attr.match(new RegExp(k + '="(\\d+)"', 'i'))?.[1] || 1), 200), rows = span('ROWSPAN'), cols = span('COLSPAN'), cell = { text: clean(body) };
+      for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) (g[r + i] ||= [])[c + j] = cell;
+      c += cols;
+    }
+    r++;
+  }
+  const rows = g.slice(0, r), width = Math.max(0, ...rows.map(x => x.length));
+  return rows.map(x => Array.from({ length: width }, (_, i) => x[i] || { text: '' }));
+}
+// '1,234' '△1,234' '(1,234)' '1,234(56.7%)' → { value, percent }. 숫자가 아니면 null
+function numberOf(text) {
+  let t = tight(text).replace(/[−–―]/g, '-'), percent = null;
+  if (/^-*$/.test(t)) return t ? { value: 0, percent, empty: true } : null;
+  const both = t.match(/^(.*\d\)?)\(([-△▲]?[\d.,]+)%?\)$/); if (both) { t = both[1]; percent = numberOf(both[2])?.value ?? null; }
+  const m = t.match(/^(\(|[-△▲]|\([-△▲])?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(%)?(\))?$/); if (!m) return null;
+  return { value: (m[1] ? -1 : 1) * +(m[2].replaceAll(',', '') + (m[3] || '')), percent, isPercent: !!m[4] };
+}
+function unitOf(...texts) {
+  for (const t of texts) { const m = [...tight(t).matchAll(/(?:단위[:：]?|\()[^)]{0,14}?(조원|십억원|억원|백만원|천원|(?<![가-힣])원)(?![\/가-힣])/g)].at(-1); if (m) return { 조원: 1e12, 십억원: 1e9, 억원: 1e8, 백만원: 1e6, 천원: 1e3, 원: 1 }[m[1]]; }
+  return null;
+}
+function readTable(table, before) {
+  const g = gridOf(table), width = g[0]?.length || 0; if (g.length < 2 || width < 2) return null;
+  const top = g.findIndex(row => row.slice(1).some(c => { const n = numberOf(c.text); return n && !n.empty; })); if (top < 1) return null;
+  const head = i => [...new Set(g.slice(0, top).map(row => row[i]))].map(c => tight(c.text)).filter(x => !/^\(?단위/.test(x)).join('|'), heads = Array.from({ length: width }, (_, i) => head(i)), body = g.slice(top);
+  const numeric = i => { const n = body.map(r => numberOf(r[i].text)).filter(Boolean); return n.length >= Math.max(1, body.filter(r => r[i].text).length * .6) && n.some(x => !x.empty); };
+  const context = before + heads.join(' '), all = tight(context + body.map(r => r.slice(0, 3).map(c => c.text).join('')).join(''));
+  // '매출'이라는 말이 없으면 제품별 금액·비율 표일 때만 읽는다. 은행·보험의 자금 조달·운용 표는 제외한다.
+  if (/평균잔액|평잔|이자율|이율|조달|운용|보험료|예수금|수주잔고/.test(heads.join('') + (/매출|영업수익/.test(all) ? '' : all))) return null;
+  if (!/매출|영업수익/.test(all) && !(heads.some(h => RATIO.test(h)) && /품목|제품|사업부문|서비스/.test(heads.join('')))) return null;
+  // 가장 최근 기간의 금액 열을 고른다. 3개월과 누적이 함께 있으면 누적을 쓴다.
+  let amounts = heads.map((h, i) => ({ h, i })).filter(({ h, i }) => i && numeric(i) && !body.some(r => numberOf(r[i].text)?.isPercent) && (/매출액|금액|영업수익|매출/.test(h) || !RATIO.test(h)) && !/수량|단가|가격|증감|증가율|전년/.test(h) && !(/비중|비율/.test(h) && !body.some(r => numberOf(r[i].text)?.percent != null) && !/\(비[율중]\)/.test(h)));
+  if (amounts.some(a => /매출액|금액|영업수익/.test(a.h))) amounts = amounts.filter(a => /매출액|금액|영업수익/.test(a.h));
+  const age = h => +(h.match(/20\d\d/)?.[0] || h.match(/제(\d+)기/)?.[1] || 0), newest = Math.max(...amounts.map(a => age(a.h)));
+  amounts = amounts.filter(a => age(a.h) === newest); const column = (amounts.find(a => /누적|누계/.test(a.h)) || amounts[0])?.i; if (column == null) return null;
+  const unit = unitOf(heads[column], g.slice(0, top).flat().map(c => c.text).join(' '), before); if (!unit) return null;
+  const ratioAt = RATIO.test(heads[column + 1] || '') && numeric(column + 1) ? column + 1 : heads.findIndex((h, i) => i > column && /비중|비율|구성비/.test(h) && (!age(h) || age(h) === newest) && numeric(i) && newest === 0);
+  const firstAmount = Math.min(...heads.map((h, i) => i && numeric(i) ? i : width)), labels = [...Array(Math.min(firstAmount, column)).keys()];
+  if (!labels.length) return null;
+  // 같은 금액 칸을 여러 품목이 함께 쓰면 한 줄로 합친다.
+  let rows = [];
+  for (const r of body) {
+    const n = numberOf(r[column].text), names = labels.map(i => r[i].text), last = rows.at(-1);
+    if (last && last.cell === r[column]) { names.forEach((x, i) => { if (x && !last.names[i].split(', ').includes(x)) last.names[i] += (last.names[i] ? ', ' : '') + x; }); continue; }
+    if (n && names.some(Boolean)) rows.push({ cell: r[column], names, value: n.value, percent: n.percent ?? (ratioAt > 0 ? numberOf(r[ratioAt].text)?.value ?? null : null) });
+  }
+  // '매출액 / 영업이익 / 총자산'이 줄마다 있으면 매출액 줄만 쓴다.
+  const kind = labels.find(i => rows.some(r => /^(매출액?|영업수익)$/.test(tight(r.names[i]))) && rows.some(r => /영업이익|영업손익|순이익|자산/.test(r.names[i])));
+  if (kind != null) rows = rows.filter(r => /^(매출액?|영업수익)$/.test(tight(r.names[kind]))).map(r => ({ ...r, names: r.names.map((x, i) => i === kind ? '' : x) }));
+  // 수출·내수로 나눈 줄은 더해서 하나로 만든다.
+  const area = labels.find(i => rows.some(r => /^(수출|내수|국내|해외)$/.test(tight(r.names[i]))) && rows.every(r => isTotal(r.names[i]) || isTotal(r.names[0]) || /^(수출|내수|국내|해외|로컬|-|)$/.test(tight(r.names[i])) || r.names[i] === r.names[i - 1]));
+  if (area > 0) {
+    const sum = new Map();
+    for (const r of rows) {
+      if (!isTotal(r.names[0]) && isTotal(r.names[area]) && !r.names.slice(0, area).some(isTotal)) continue;
+      const names = isTotal(r.names[0]) ? r.names : r.names.map((x, i) => i === area ? '' : x), key = names.join('\t'), old = sum.get(key);
+      if (old && !isTotal(r.names[0])) { old.value += r.value; if (old.percent != null && r.percent != null) old.percent += r.percent; } else sum.set(isTotal(r.names[0]) ? key + sum.size : key, { ...r, names });
+    }
+    rows = [...sum.values()];
+  }
+  const grand = rows.filter(r => isTotal(r.names[0])), rest = rows.filter(r => !isTotal(r.names[0]));
+  const close = (a, b) => Math.abs(a - b) <= Math.max(Math.abs(b) * .006, 3);
+  // 세부 줄을 모두 더하거나 부문별 소계를 더해서, 표의 합계나 100%와 맞는 쪽만 믿는다.
+  const leaf = r => !r.names.some(isTotal), firstTotal = rows.findIndex(r => isTotal(r.names[0])), ahead = firstTotal > 0 ? rows.slice(0, firstTotal) : [];
+  const byGroup = list => { const out = [...new Set(list.map(r => r.names[0]))].map(n => { const own = list.filter(r => r.names[0] === n), sub = own.filter(r => r.names.some(isTotal)).at(-1); return sub ? { ...sub, names: [n] } : own.length === 1 ? own[0] : null; }); return out.every(Boolean) ? out : []; };
+  for (let list of [rest.filter(leaf), ahead.filter(leaf), byGroup(rest), byGroup(ahead)]) {
+    const add = l => l.reduce((n, r) => n + r.value, 0), sum = add(list), known = list.filter(r => r.percent != null), percents = known.reduce((n, r) => n + r.percent, 0); if (!list.length || !(sum > 0)) continue;
+    const match = grand.find(t => close(sum, t.value));
+    // 다른 곳에 따로 적은 부문(예: 금융)이 빠져 비율 합이 100%가 안 되면, 줄마다 같은 전체 매출을 가리킬 때만 믿고 나머지를 한 줄로 보여준다.
+    const whole = known.map(r => r.value / r.percent * 100), partial = !grand.length && list.length > 1 && known.length === list.length && percents >= 60 && percents < 98.5 && known.every(r => r.value > 0 && r.percent >= 1) && Math.max(...whole) / Math.min(...whole) < 1.02;
+    if (!(grand.length ? match : partial || known.length === list.length && Math.abs(percents - 100) <= 1.5)) continue;
+    // 비율이 내부거래를 뺀 최종 합계 기준이면, 그 차이를 '연결조정' 줄로 보탠다.
+    const final = grand.at(-1); let base = partial ? sum / percents * 100 : sum;
+    if (partial) list = [...list, { names: labels.map((_, i) => i ? '' : '그 밖의 부문(이 표에 없음)'), value: base - sum, percent: null }];
+    if (final && final !== match && final.value > 0 && final.percent != null && Math.abs(final.percent - 100) < .5) { base = final.value; list = [...list, { names: labels.map((_, i) => i ? '' : '연결조정'), value: base - sum, percent: null }]; }
+    if (known.some(r => Math.abs(r.value / base * 100 - r.percent) > 1.5)) continue;
+    const gross = !partial && base === sum && final && final.value < sum * .994;
+    const useful = labels.filter(i => !/매출유형|유형|용도|상표|브랜드|비고|회사|설명|특성|단위/.test(heads[i])), keep = useful.length ? useful : [0], first = keep[0];
+    const parts = r => [...new Set(keep.map(i => r.names[i]).filter(x => x && !/^-+$/.test(x)))], many = n => new Set(list.filter(r => r.names[first] === n).map(r => parts(r).join())).size > 1;
+    const items = [];
+    for (const r of list.filter(r => r.value)) {
+      const p = parts(r), name = p[0] || r.names.find(Boolean), more = p.slice(1).join(' · '), split = more && many(r.names[first]);
+      const item = { name: label(split ? more : name), note: label(split ? name : more), amount: r.value * unit, percent: r.value / base * 100 }, twin = items.find(x => x.name === item.name && x.note === item.note);
+      if (twin) { twin.amount += item.amount; twin.percent += item.percent; } else items.push(item);
+    }
+    return { total: base * unit, gross: !!gross, period: heads[column].split('|')[0], items: items.sort((a, b) => b.amount - a.amount) };
+  }
+  return null;
+}
+// 보고서의 "주요 제품 및 서비스"를 먼저 보고, 없으면 "매출 및 수주상황"을 본다.
+function sectionsOf(doc) {
+  const titles = [...doc.matchAll(/<TITLE\b[^>]*>([\s\S]*?)<\/TITLE>/gi)].map(m => ({ at: m.index, name: clean(m[1]) }));
+  return [/주요\s*제품/, /매출\s*및\s*수주|매출에\s*관한/].flatMap(re => titles.map((t, i) => re.test(t.name) ? doc.slice(t.at, titles[i + 1]?.at ?? doc.length) : '').filter(Boolean));
+}
+function parse(doc) {
+  for (const s of sectionsOf(doc)) {
+    let before = '';
+    for (const part of s.split(/(<TABLE\b[\s\S]*?<\/TABLE>)/i)) {
+      const found = /^<TABLE/i.test(part) && readTable(part, before); if (found) return found;
+      before = (before + ' ' + clean(part)).slice(-300);
+    }
+  }
+  return null;
+}
+
 module.exports = async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*'); res.setHeader('Cache-Control', 'no-store');
   const code = String(req.query.code || '').toUpperCase();
@@ -54,8 +174,9 @@ module.exports = async (req, res) => {
     const t0 = Date.now(), corp = await corpOf(code), t1 = Date.now(); if (!corp) return res.status(404).json({ error: '전자공시에 없는 종목입니다.' });
     const reports = await reportsOf(corp), t2 = Date.now(), pick = reports[+req.query.n || 0]; if (!pick) return res.status(404).json({ error: '최근 정기보고서가 없습니다.', reports });
     const doc = await documentOf(pick.id), titles = [...doc.matchAll(/<TITLE[^>]*>([\s\S]*?)<\/TITLE>/g)].map(m => [m.index, m[1].replace(/<[^>]+>/g, '').trim()]);
-    const i = titles.findIndex(t => /주요\s*제품|영업의\s*현황|영업\s*현황/.test(t[1])), from = i < 0 ? doc.search(/사업의\s*내용<\/TITLE>/) : titles[i][0];
-    res.setHeader('Cache-Control', 's-maxage=3600');
-    return res.status(200).json({ ms: [t1 - t0, t2 - t1, Date.now() - t2], corps: corps.size, reports, size: doc.length, titles: titles.slice(0, 25).map(t => t[1]), section: doc.slice(from, i < 0 ? from + 60000 : Math.min(titles[i + 1]?.[0] ?? doc.length, from + 150000)) });
+    
+    res.setHeader('Cache-Control', 'no-store');
+    return res.status(200).json({ ms: [t1 - t0, t2 - t1, Date.now() - t2], corps: corps.size, reports, size: doc.length, result: parse(doc), titles: titles.slice(0, 25).map(t => t[1]), section: sectionsOf(doc).join('\n').slice(0, 400000) });
   } catch (e) { return res.status(502).json({ error: /[가-힣]/.test(e.message) ? e.message : '전자공시 보고서를 읽지 못했습니다.', detail: String(e.stack).replaceAll(process.env.DART_API_KEY.trim(), '***').slice(0, 400) }); }
 };
+Object.assign(module.exports, { parse, sectionsOf });

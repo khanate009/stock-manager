@@ -117,7 +117,12 @@ class Worker:
         order = self.trader.order(str(ask.get("id")))
         if order:
             right = hmac.new(bytes.fromhex(self.key), order_text(order).encode(), "sha256").hexdigest()
-            if not hmac.compare_digest(right.encode(), str(ask.get("sign", "")).encode()):
+            sign = str(ask.get("sign", "")).encode()
+            if not hmac.compare_digest(right.encode(), sign):
+                # 계좌를 모르는 예전 페이지의 서명이다. 비밀번호는 맞으니 횟수를 세지 않되, 계좌를 확인하지 않은 주문이라 보내지 않는다.
+                plain = order_text({**order, "account": ""})
+                if hmac.compare_digest(hmac.new(bytes.fromhex(self.key), plain.encode(), "sha256").hexdigest().encode(), sign):
+                    raise KiwoomError("웹사이트 화면이 예전 것입니다. Ctrl+F5로 새로고침한 뒤 다시 주문하세요. 주문은 보내지 않았습니다.")
                 self.fails += 1
                 if self.fails >= PIN_TRIES:
                     self.fails, self.locked_until = 0, time.time() + PIN_LOCK_SECONDS

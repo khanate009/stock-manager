@@ -124,7 +124,8 @@ async function ask(o) {
   if (CLOUD && !pin) { say('주문 비밀번호를 입력하지 않아 주문을 보내지 않았습니다.'); return; }
   say('주문을 보내는 중…');
   let text;
-  try { const r = await api('confirm', CLOUD ? { id: o.id, sign: await signOrder(o, pin) } : { id: o.id }); text = `${what} 접수됨 (주문번호 ${r.no || '없음'}). 접수는 체결과 다릅니다. 미체결과 잔고를 확인하세요.`; }
+  // 비밀번호를 새로 정했으면 서명에 쓰는 값도 바뀌므로 보내기 직전에 다시 받는다.
+  try { if (CLOUD) info = await api('info'); const r = await api('confirm', CLOUD ? { id: o.id, sign: await signOrder(o, pin) } : { id: o.id }); text = `${what} 접수됨 (주문번호 ${r.no || '없음'}). 접수는 체결과 다릅니다. 미체결과 잔고를 확인하세요.`; }
   catch (e) { text = e.message; }
   say(text); await load().catch(() => {}); say(text);
 }

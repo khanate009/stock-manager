@@ -1,6 +1,6 @@
 // Vercel 함수: GET /api/metrics?code=005930&market=코스피
 // 투자지표. Yahoo Finance의 비공식 주소에서 재무제표와 주가를 받아 직접 계산한다. 키나 로그인 정보는 쓰지 않는다.
-const FIELDS = { revenue: 'OperatingRevenue', op: 'OperatingIncome', net: 'NetIncome', equity: 'StockholdersEquity', allEquity: 'TotalEquityGrossMinorityInterest', debt: 'TotalLiabilitiesNetMinorityInterest', assetsNow: 'CurrentAssets', debtNow: 'CurrentLiabilities', shares: 'OrdinarySharesNumber', issued: 'ShareIssued', preferred: 'PreferredSharesNumber' };
+const FIELDS = { revenue: 'OperatingRevenue', op: 'OperatingIncome', net: 'NetIncome', fcf: 'FreeCashFlow', equity: 'StockholdersEquity', allEquity: 'TotalEquityGrossMinorityInterest', debt: 'TotalLiabilitiesNetMinorityInterest', assetsNow: 'CurrentAssets', debtNow: 'CurrentLiabilities', shares: 'OrdinarySharesNumber', issued: 'ShareIssued', preferred: 'PreferredSharesNumber' };
 const DAY = 86400000, days = (a, b) => (Date.parse(b) - Date.parse(a)) / DAY;
 
 // { quarterly: [{ date, revenue, op, … }], annual: […] } 오래된 순서
@@ -39,7 +39,7 @@ function calculate(statements, priceData, code) {
     const last = y.findLast(s => s[key] != null); return last ? { value: last[key], date: last.date, kind: 'year' } : null;
   };
   const same = (a, b) => a && b && a.date === b.date && a.kind === b.kind; // 기간이 다른 값끼리는 나누지 않는다.
-  const revenue = year('revenue'), op = year('op'), net = year('net');
+  const revenue = year('revenue'), op = year('op'), net = year('net'), fcf = year('fcf');
   const all = [...y, ...q].sort((a, b) => a.date < b.date ? -1 : 1), latest = (...keys) => all.findLast(s => keys.every(k => s[k] != null));
   const own = latest('equity'), debt = latest('debt', 'allEquity'), now = latest('assetsNow', 'debtNow');
   const shares = countShares(q.some(s => s.shares > 0) ? q : y, Object.values(r.events?.splits || {}));
@@ -54,6 +54,7 @@ function calculate(statements, priceData, code) {
     capEstimate: estimateCap(q.some(s => s.issued > 0) ? q : y, price, code, Object.values(r.events?.splits || {})),
     eps: perShare(net?.value), bps: perShare(own?.equity),
     per: net?.value > 0 ? ratio(price, perShare(net.value)) : null, loss: net ? net.value <= 0 : null,
+    pfr: fcf?.value > 0 ? ratio(price, perShare(fcf.value)) : null, cashOut: fcf ? fcf.value <= 0 : null, fcfTo: fcf && { date: fcf.date, kind: fcf.kind },
     pbr: ratio(price, perShare(own?.equity)), psr: ratio(price, perShare(revenue?.value)),
     roe: percent(net?.value, own?.equity), equityAt: own?.date || null, impaired: own ? own.equity <= 0 : null,
     margin: same(op, revenue) ? percent(op.value, revenue.value) : null,

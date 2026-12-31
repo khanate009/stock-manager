@@ -23,6 +23,13 @@ function bigWon(v) { // 2조 6,583억원
   const total = Math.round(v / 1e8), jo = Math.floor(total / 1e4), eok = total % 1e4;
   return (jo ? `${jo.toLocaleString('ko-KR')}조${eok ? ' ' : ''}` : '') + (eok || !jo ? `${eok.toLocaleString('ko-KR')}억` : '') + '원';
 }
+// 신호등 기준(배). 기준보다 낮으면 파란불, 같으면 노란불, 높으면 빨간불. 화면에 보이는 소수 둘째 자리까지로 비교한다.
+const LIMITS = { per: 15, pfr: 20, pbr: 1.5, psr: 1.5 };
+function signal(key, v) {
+  const limit = LIMITS[key]; if (v == null) return { on: '', text: `불 꺼짐: 판정할 수 없음 (기준 ${limit}배)` };
+  const x = Math.round(v * 100) / 100;
+  return x < limit ? { on: 'blue', text: `파란불: ${limit}배보다 낮음` } : x > limit ? { on: 'red', text: `빨간불: ${limit}배보다 높음` } : { on: 'yellow', text: `노란불: ${limit}배와 같음` };
+}
 function drawMetrics(box, m) {
   const shares = listedShares(m.code), cap = shares ? shares * m.price : m.capEstimate;
   const n = (v, d = 0) => v.toLocaleString('ko-KR', { minimumFractionDigits: d, maximumFractionDigits: d }), month = d => `${d.slice(0, 4)}년 ${+d.slice(5, 7)}월`;
@@ -36,9 +43,10 @@ function drawMetrics(box, m) {
     ['1. 가치평가', [
       ['시가총액', cap ? (shares ? '' : '약 ') + bigWon(cap) : NONE, '주가 × 상장주식수', shares ? `${shares.toLocaleString('ko-KR')}주(키움)` : cap ? '추정치' : '',
         '시장이 평가하는 회사 전체의 가격입니다.' + (shares ? '' : ' 정확한 상장주식수는 PC 프로그램을 켜고 종목 검색을 한 번 열면 받아 옵니다.' + (cap ? ' 그 전까지는 재무제표의 주식 수로 계산해 실제와 다를 수 있습니다.' : ''))],
-      ['PER (주가수익비율)', m.loss ? '적자(계산 불가)' : times(m.per), '주가 ÷ EPS', term(m.netTo), '낮을수록 저평가 가능성. 성장 산업은 기대감으로 높게 형성됩니다.'],
-      ['PBR (주가순자산비율)', m.impaired ? '자본잠식(계산 불가)' : times(m.pbr), '주가 ÷ BPS', m.equityAt && `${month(m.equityAt)} 말`, `1배 미만이면 청산가치보다 저평가. 제조·금융·부동산에 유용합니다.${m.bps == null ? '' : ` BPS ${money(m.bps)}`}`],
-      ['PSR (주가매출비율)', times(m.psr), '시가총액 ÷ 매출액', term(m.revenueTo), '아직 이익이 나지 않는 초기 성장 기업을 평가할 때 씁니다.']]],
+      ['PER (주가수익비율)', m.loss ? '적자(계산 불가)' : times(m.per), '주가 ÷ EPS', term(m.netTo), '낮을수록 저평가 가능성. 성장 산업은 기대감으로 높게 형성됩니다.', signal('per', m.per)],
+      ['PFR (주가잉여현금흐름비율)', m.cashOut ? '현금 유출(계산 불가)' : times(m.pfr), '시가총액 ÷ 잉여현금흐름', term(m.fcfTo), '영업으로 번 현금에서 설비투자를 뺀, 실제로 남은 현금과 비교합니다. 낮을수록 저평가 가능성. 은행·보험에는 잘 맞지 않습니다.', signal('pfr', m.pfr)],
+      ['PBR (주가순자산비율)', m.impaired ? '자본잠식(계산 불가)' : times(m.pbr), '주가 ÷ BPS', m.equityAt && `${month(m.equityAt)} 말`, `1배 미만이면 청산가치보다 저평가. 제조·금융·부동산에 유용합니다.${m.bps == null ? '' : ` BPS ${money(m.bps)}`}`, signal('pbr', m.pbr)],
+      ['PSR (주가매출비율)', times(m.psr), '시가총액 ÷ 매출액', term(m.revenueTo), '아직 이익이 나지 않는 초기 성장 기업을 평가할 때 씁니다.', signal('psr', m.psr)]]],
     ['2. 수익성', [
       ['ROE (자기자본이익률)', m.impaired ? '자본잠식(계산 불가)' : pct(m.roe), '당기순이익 ÷ 자기자본', term(m.netTo), '자본으로 얼마나 효율적으로 이익을 냈는지 보여줍니다.'],
       ['영업이익률', pct(m.margin), '영업이익 ÷ 매출액', term(m.opTo), '본업의 마진율. 가격 결정력과 원가 경쟁력을 봅니다.'],
@@ -54,11 +62,16 @@ function drawMetrics(box, m) {
   const tone = v => v > 0 ? 'up' : v < 0 ? 'down' : '';
   box.replaceChildren(...groups.map(([title, items]) => {
     const g = el('div', 'metricGroup'); g.append(el('h3', '', title));
-    for (const [name, value, formula, when, why] of items) {
+    for (const [name, value, formula, when, why, light] of items) {
       const row = el('div', 'metric'), head = el('div', 'metricHead'), left = el('b', '', name); head.append(left); row.append(head);
       if (Array.isArray(value) && Array.isArray(value[0])) {
         const list = el('ul'); for (const [label, [text, v], span] of value) { const li = el('li'), l = el('span', '', label); if (span) l.append(el('small', '', span)); li.append(l, el('strong', text === NONE ? 'none' : tone(v), text)); list.append(li); } row.append(list);
       } else { const [text, v] = Array.isArray(value) ? value : [value, 0]; head.append(el('strong', text === NONE ? 'none' : tone(v), text)); }
+      if (light) {
+        const line = el('div', 'light'), lamps = el('span', 'lamps'); lamps.setAttribute('aria-hidden', 'true');
+        for (const c of ['blue', 'yellow', 'red']) lamps.append(el('i', c === light.on ? c + ' on' : c));
+        line.append(lamps, el('span', '', light.text)); row.append(line);
+      }
       row.append(el('p', '', `${formula}${when ? ' · ' + when : ''}`), el('p', 'why', why)); g.append(row);
     }
     return g;

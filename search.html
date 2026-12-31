@@ -8,7 +8,7 @@
 </head>
 <body>
 <main>
-  <div class="row between"><h1>종목 검색</h1><nav><a href="./" id="home" hidden>내 주식 관리</a><a href="trade.html">키움 주문</a></nav></div>
+  <div class="row between"><h1>종목 검색</h1><nav><a href="./" id="home" hidden>내 주식 관리</a><a href="trade.html" target="_blank">키움 주문</a></nav></div>
   <p id="msg" role="status"></p>
   <section>
     <h2>이름·코드로 찾기</h2>
@@ -59,7 +59,8 @@
 <script src="similar.js"></script>
 <script src="chart-source.js"></script>
 <script>
-const order = code => button('주문', async () => { location.href = 'trade.html?code=' + code; });
+const openOrder = code => { window.open('trade.html?code=' + code, '_blank'); };
+const order = code => button('주문', async () => openOrder(code));
 // 종목 이름을 누르면 검색 결과 아래에 차트를 연다.
 const pick = s => {
   const b = button('', async () => { openChart(s); $('chartBox').scrollIntoView({ block: 'start' }); });
@@ -137,7 +138,7 @@ function closeChart(message) {
 function openChart(stock) {
   shown = stock; clearChart('차트를 불러오는 중…');
   setDate(''); $('chartOrder').disabled = $('again').disabled = $('chartDate').disabled = false;
-  $('chartOrder').onclick = () => { location.href = 'trade.html?code=' + stock.code; };
+  $('chartOrder').onclick = () => openOrder(stock.code);
   updateChart(); openDaily(stock);
 }
 async function updateChart() {

@@ -55,7 +55,7 @@ def load_keys():
     return [values.get(name, "") for name in NAMES]
 
 
-def ask_keys():
+def read_keys():
     print("키를 입력합니다. 붙여넣어도 화면에는 보이지 않는 것이 정상입니다.")
     keys = []
     for label in ("앱키(App Key)", "시크릿키(Secret Key)"):
@@ -66,6 +66,11 @@ def ask_keys():
         keys.append(value)
     if keys[0] == keys[1]:
         raise KiwoomError("두 키가 같습니다. 같은 키를 두 번 붙여넣은 것 같습니다. 저장하지 않았습니다.")
+    return keys
+
+
+def ask_keys():
+    keys = read_keys()
     ENV.write_text("".join(f"{n}={v}\n" for n, v in zip(NAMES, keys)), encoding="utf-8")
     print("이 PC의 .env에 저장했습니다.\n")
     return keys

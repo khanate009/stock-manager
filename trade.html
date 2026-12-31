@@ -11,6 +11,10 @@
 <main>
   <div class="row between"><h1>키움 주문</h1><div class="row"><a href="./" id="home" hidden>내 주식 관리</a><a href="search.html">종목 검색</a><button id="refresh">새로고침</button></div></div>
   <p id="msg" role="status"></p>
+  <section id="accountCard" hidden>
+    <label>주문할 계좌<select id="account"></select></label>
+    <p class="note" id="accountNote"></p>
+  </section>
   <section>
     <h2>주문</h2>
     <form id="find" class="row"><label>종목코드<input id="code" maxlength="6" placeholder="005930" required></label><button>시세 조회</button></form>
@@ -34,10 +38,15 @@
 <script>const KEY = '__PAGE_KEY__';</script>
 <script src="trade-api.js"></script>
 <script>
-let info, current = null;
+let info, current = null, account = '', turn = 0; // account: 지금 화면에 보이는 계좌
+const ACCOUNT = 'kiwoom-account';
+const label = a => a.name + (a.tail ? ` (끝자리 ${a.tail})` : '');
+const mine = () => account ? { account } : {};
+const ready = () => !info?.accounts?.length || Boolean(account);
+const CHOOSE = '맨 위에서 주문할 계좌를 먼저 선택하세요.';
 const PIN_ROUNDS = 600000;
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
-const orderText = o => ['id', 'side', 'kind', 'code', 'qty', 'price', 'original'].map(k => o[k] ?? '').join('|');
+const orderText = o => ['id', 'side', 'kind', 'code', 'qty', 'price', 'original'].map(k => o[k] ?? '').join('|') + (o.account ? '|' + o.account : '');
 // 비밀번호는 보내지 않고, 화면에서 확인한 주문 내용에 비밀번호로 서명한 값만 보낸다.
 async function signOrder(order, pin) {
   const enc = new TextEncoder(), salt = Uint8Array.from(info.salt.match(/../g), h => parseInt(h, 16));
@@ -46,27 +55,48 @@ async function signOrder(order, pin) {
   const key = await crypto.subtle.importKey('raw', bits, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
   return hex(await crypto.subtle.sign('HMAC', key, enc.encode(orderText(order))));
 }
+// 계좌가 여러 개면 직접 고르게 한다. 마지막에 고른 계좌만 기억하고, 짐작해서 고르지 않는다.
+function showAccounts() {
+  const list = info.accounts || [], has = id => list.some(a => a.id === id);
+  if (!has(account)) account = list.length === 1 ? list[0].id : has(localStorage.getItem(ACCOUNT)) ? localStorage.getItem(ACCOUNT) : '';
+  $('accountCard').hidden = !list.length;
+  $('account').replaceChildren(...(account ? [] : [new Option('계좌를 선택하세요', '')]), ...list.map(a => new Option(label(a), a.id)));
+  $('account').value = account;
+  $('accountNote').textContent = (info.failed?.length ? `연결하지 못한 계좌: ${info.failed.join(', ')}. 검은 창의 메시지를 확인하세요. ` : '')
+    + (list.length > 1 ? '주문, 미체결, 보유 종목은 모두 선택한 계좌의 것입니다. 하루 매수 한도는 모든 계좌를 합쳐 계산합니다.' : '');
+}
+function clearAccount(text) { for (const id of ['orders', 'holdings', 'sum']) $(id).textContent = id === 'sum' ? '' : text; }
+$('account').onchange = () => {
+  account = $('account').value; localStorage.setItem(ACCOUNT, account);
+  $('qty').value = ''; say(''); clearAccount('불러오는 중…');
+  load().catch(e => say(e.message));
+};
 async function load() {
+  const now = ++turn;
   await connect();
   if (!info) $('mode').textContent = 'PC에 연결 중…';
   try { info = await api('info'); }
   catch (e) { if (!info) $('mode').textContent = 'PC에 연결되지 않음'; throw e; }
   $('mode').textContent = info.real ? '실전투자: 실제 돈으로 주문됩니다' : '모의투자: 가상 돈으로 연습 중입니다';
   $('mode').className = info.real ? 'real' : '';
+  if (now !== turn) return;
+  showAccounts();
   const limits = `매수 한도: 1회 ${won(info.maxOrder)}, 하루 ${won(info.maxDay)} (오늘 ${won(info.today)} 사용)`;
   $('limits').textContent = limits;
-  const fail = []; const part = async (box, act) => { try { await act(); } catch (e) { $(box).textContent = '불러오지 못했습니다.'; fail.push(e.message); } };
+  if (!ready()) { clearAccount(CHOOSE); return; }
+  const chosen = mine(), stale = () => now !== turn; // 계좌를 바꾼 뒤 늦게 온 예전 계좌의 답은 버린다.
+  const fail = []; const part = async (box, act) => { try { await act(); } catch (e) { if (!stale()) $(box).textContent = '불러오지 못했습니다.'; fail.push(e.message); } };
   await Promise.all([part('orders', async () => {
-    const { items } = await api('orders');
-    table($('orders'), ['종목', '구분', '주문가', '주문', '미체결', ''], items.map(o => [named(o), o.side, o.price ? won(o.price) : '시장가', o.qty + '주', o.left + '주', button('취소', async () => ask(await api('preview-cancel', { no: o.no })))]), '미체결 주문이 없습니다.');
+    const { items } = await api('orders', chosen); if (stale()) return;
+    table($('orders'), ['종목', '구분', '주문가', '주문', '미체결', ''], items.map(o => [named(o), o.side, o.price ? won(o.price) : '시장가', o.qty + '주', o.left + '주', button('취소', async () => ask(await api('preview-cancel', { no: o.no, ...chosen })))]), '미체결 주문이 없습니다.');
   }),
   part('holdings', async () => {
-    const b = await api('balance');
+    const b = await api('balance', chosen); if (stale()) return;
     $('sum').textContent = `평가 ${won(b.value)} · 매입 ${won(b.bought)} · 손익 ${sign(b.gain)}원`;
     table($('holdings'), ['종목', '보유', '평균 매수가', '현재가', '손익', '수익률', ''], b.items.map(h => [named(h), h.qty + '주', won(h.avg), won(h.price), [sign(h.gain) + '원', h.gain], [sign(h.rate) + '%', h.gain], button('선택', async () => { $('code').value = h.code; await find(); $('qty').value = h.sellable; scrollTo(0, 0); })]), '보유 종목이 없습니다.');
   }),
-  part('limits', async () => { const { cash } = await api('cash'); $('limits').textContent = `주문 가능 금액 ${won(cash)} · ${limits}`; })]);
-  if (fail.length) say([...new Set(fail)].join('\n'));
+  part('limits', async () => { const { cash } = await api('cash', chosen); if (stale()) return; $('limits').textContent = `주문 가능 금액 ${won(cash)} · ${limits}`; })]);
+  if (fail.length && !stale()) say([...new Set(fail)].join('\n'));
 }
 async function find() {
   say(''); current = null; $('order').hidden = true; $('quote').textContent = '조회 중…';
@@ -78,9 +108,10 @@ async function find() {
 }
 async function ask(o) {
   if (!info) info = await api('info');
+  if ((o.account || '') !== account) { say('확인하는 사이에 계좌가 바뀌어 주문을 보내지 않았습니다. 다시 누르세요.'); return; }
   const what = { buy: '매수', sell: '매도', cancel: '주문 취소' }[o.side];
   $('boxTitle').textContent = `${info.real ? '[실전] ' : '[모의] '}${what} 확인`;
-  const rows = [['종목', `${o.name} (${o.code})`], ['수량', o.qty.toLocaleString('ko-KR') + '주'], ['가격', o.price ? won(o.price) : '시장가']];
+  const rows = [...(o.account ? [['계좌', label({ name: o.accountName, tail: o.accountTail })]] : []), ['종목', `${o.name} (${o.code})`], ['수량', o.qty.toLocaleString('ko-KR') + '주'], ['가격', o.price ? won(o.price) : '시장가']];
   if (o.side !== 'cancel') rows.push([o.kind === 'market' && o.side === 'buy' ? '최대 금액(상한가 기준)' : '예상 금액', won(o.amount)]);
   $('boxInfo').replaceChildren(...rows.flatMap(([a, b]) => { const t = document.createElement('dt'), d = document.createElement('dd'); t.textContent = a; d.textContent = b; return [t, d]; }));
   $('warn').textContent = o.warnings.join('\n');
@@ -101,8 +132,8 @@ $('find').onsubmit = e => { e.preventDefault(); run(e.submitter || $('find').que
 $('code').oninput = () => { current = null; $('order').hidden = true; $('quote').textContent = ''; };
 $('kind').onchange = () => { $('priceBox').hidden = $('kind').value === 'market'; };
 for (const b of document.querySelectorAll('[data-side]')) b.onclick = () => run(b, async () => {
-  if (!current) return; say('주문 확인 중…');
-  const o = await api('preview', { side: b.dataset.side, kind: $('kind').value, code: current.code, qty: Number($('qty').value), price: Number($('price').value) });
+  if (!current) return; if (!ready()) return say(CHOOSE); say('주문 확인 중…');
+  const o = await api('preview', { side: b.dataset.side, kind: $('kind').value, code: current.code, qty: Number($('qty').value), price: Number($('price').value), ...mine() });
   say(''); await ask(o);
 });
 $('refresh').onclick = () => run($('refresh'), async () => { say(''); await load(); });

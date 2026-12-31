@@ -92,7 +92,8 @@ def set_pin():
 
 def order_text(order):
     """서명할 내용. trade.html의 orderText와 같아야 한다."""
-    return "|".join(str(order.get(k, "")) for k in ("id", "side", "kind", "code", "qty", "price", "original"))
+    text = "|".join(str(order.get(k, "")) for k in ("id", "side", "kind", "code", "qty", "price", "original"))
+    return text + (f"|{order['account']}" if order.get("account") else "")  # 어느 계좌의 주문인지도 서명한다.
 
 
 class Worker:
@@ -107,7 +108,7 @@ class Worker:
         """주문 비밀번호로 서명한 주문만 보낸다. 비밀번호 자체는 인터넷으로 오지 않는다."""
         if time.time() < self.locked_until:
             raise KiwoomError("주문 비밀번호를 여러 번 틀려서 잠겼습니다. 10분 뒤 다시 시도하세요. 주문은 보내지 않았습니다.")
-        order = self.trader.previews.get(str(ask.get("id")), (0, None))[1]
+        order = self.trader.order(str(ask.get("id")))
         if order:
             right = hmac.new(bytes.fromhex(self.key), order_text(order).encode(), "sha256").hexdigest()
             if not hmac.compare_digest(right.encode(), str(ask.get("sign", "")).encode()):

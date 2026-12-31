@@ -38,7 +38,7 @@ details { margin-top:10px; } summary { cursor:pointer; font-size:14px; color:var
 #hints { position:absolute; z-index:5; top:100%; left:0; width:min(300px,82vw); max-height:330px; overflow:auto; margin:4px 0 0; padding:4px; list-style:none; border:1px solid var(--line); border-radius:7px; background:var(--card); box-shadow:0 6px 20px #0003; }
 #hints li { display:flex; justify-content:space-between; gap:12px; align-items:baseline; padding:9px 8px; border-radius:5px; cursor:pointer; } #hints small { color:var(--sub); white-space:nowrap; }
 #hints li:hover,#hints li[aria-selected=true] { background:var(--bg); outline:1px solid var(--line); } #hints li.none { color:var(--sub); font-size:14px; cursor:default; background:none; outline:0; }
-@media (max-width:640px) { #find > label { order:1; } } /* 추천 목록이 검색 버튼을 가리지 않게 버튼을 검색창 옆에 둔다. */
+@media (max-width:640px) { #wordBox ~ label { order:1; } } /* 추천 목록이 검색 버튼을 가리지 않게 버튼을 검색창 옆에 둔다. */
 .chart .bandArea { fill:var(--sub); opacity:.1; } .chart .band { fill:none; stroke:var(--sub); stroke-width:1.25; } .chart .ma { fill:none; stroke:var(--ma); stroke-width:2; stroke-linejoin:round; } .chart .level { stroke:var(--sub); stroke-width:1; stroke-dasharray:5 4; opacity:.75; } .chart .level.far { stroke:var(--ink); stroke-dasharray:none; opacity:.7; } .chart .zero { stroke:var(--sub); stroke-dasharray:3 3; }
 #dailyBox { --ma:#a88b00; } #dailyBox h2 { margin:0; } #daily { min-height:624px; } .tall { max-height:320px; overflow:auto; }
 #dailyNow { min-height:36px; margin:10px 0 0; } #dailyNow strong { font-size:24px; } #dailyAt { min-height:20px; margin-top:2px; } #dailyFail { margin:12px 0; padding:12px; border:1px solid var(--line); border-radius:7px; white-space:pre-line; }
@@ -49,3 +49,4 @@ details { margin-top:10px; } summary { cursor:pointer; font-size:14px; color:var
 .metric { padding:12px 0; border-bottom:1px solid var(--line); } .metric:last-child { border-bottom:0; } .metricHead,.metric li { display:flex; justify-content:space-between; gap:12px; align-items:baseline; } .metric strong { white-space:nowrap; font-variant-numeric:tabular-nums; } .metricHead strong { font-size:18px; } .metric strong.none { color:var(--sub); font-weight:400; font-size:14px; }
 .metric ul { list-style:none; margin:8px 0 0; padding:0; font-size:14px; } .metric li { padding:3px 0; } .metric li small { display:block; color:var(--sub); } .metric p { margin:4px 0 0; font-size:13px; color:var(--sub); } .metric .why { color:var(--ink); }
 #price { margin:0; font-size:20px; font-weight:700; } #fail { white-space:pre-line; } @media (max-width:640px) { #metrics { grid-template-columns:minmax(0,1fr); } }
+#accountCard label { font-size:14px; } #account { width:100%; max-width:420px; font-size:17px; font-weight:700; }

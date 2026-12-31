@@ -3,11 +3,12 @@
 python trade.py                  모의투자 (기본)
 python trade.py --real           실전. 실제 돈으로 주문한다
   --cloud                        Vercel 웹사이트에서도 주문 (Supabase 사용)
+  --accounts                     계좌 추가·이름 바꾸기·삭제
   --setpin                       웹사이트용 주문 비밀번호 바꾸기
   --max-order 1000000            매수 1회 한도(원)
   --max-day 3000000              하루 매수 합계 한도(원)
 
-모의투자 키는 .env.mock, 실전 키는 .env에 저장한다. 두 키는 서로 다르다.
+모의투자 키는 .env.mock, 실전 키는 .env.accounts에 저장한다. 두 키는 서로 다르다.
 """
 import argparse
 import json
@@ -22,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import accounts
 import cloud
 import kiwoom
 import search
@@ -35,8 +37,12 @@ UNKNOWN = ("주문 결과를 확인하지 못했습니다. 주문이 들어갔�
            "새로고침해서 미체결과 잔고를 보거나 영웅문에서 먼저 확인하세요.")
 
 
+ORDER_LOCK = threading.RLock()  # 두 계좌로 동시에 주문해도 하루 한도를 함께 지킨다.
+
+
 class Trader:
-    def __init__(self, real, max_order, max_day, keys):
+    def __init__(self, real, max_order, max_day, keys, id="", name="", tail=""):
+        self.id, self.name, self.tail = id, name, tail
         self.real, self.max_order, self.max_day, self.keys = real, max_order, max_day, keys
         self.gap = 0.3 if real else 1.1  # 키움의 초당 호출 제한을 넘지 않게 띄운다.
         self.log = HERE / f"orders-{'real' if real else 'mock'}.jsonl"
@@ -101,7 +107,7 @@ class Trader:
 
     # ---- 주문: 미리보기로 만든 주문만, 한 번만 보낸다 ----
     def bought_today(self):
-        """오늘 보낸 매수 합계. 거절이 확인된 주문만 뺀다."""
+        """오늘 모든 계좌에서 보낸 매수 합계. 거절이 확인된 주문만 뺀다."""
         orders, today = {}, datetime.now(KST).strftime("%Y-%m-%d")
         if self.log.exists():
             for line in self.log.read_text(encoding="utf-8").splitlines():
@@ -160,12 +166,17 @@ class Trader:
 
     def hold(self, order, warnings):
         order["id"] = secrets.token_hex(8)
+        if self.id:
+            order.update(account=self.id, accountName=self.name, accountTail=self.tail)
         with self.lock:
             self.previews = {order["id"]: (time.time(), order)}  # 마지막으로 확인한 주문만 유효하다.
         return {**order, "warnings": warnings}
 
+    def order(self, order_id):
+        return self.previews.get(order_id, (0, None))[1]
+
     def confirm(self, order_id):
-        with self.lock:
+        with ORDER_LOCK, self.lock:
             made, order = self.previews.pop(order_id, (0, None))
             if not order or time.time() - made > PREVIEW_SECONDS:
                 raise KiwoomError("확인 시간이 지났거나 이미 처리한 주문입니다. 주문을 다시 확인하세요.")
@@ -206,12 +217,14 @@ def whole(value, label):
     return value
 
 
-def make_routes(trader):
+def make_routes(source):
+    book = source if isinstance(source, accounts.Accounts) else accounts.Accounts([source])
+    trader = book.first  # 시세와 차트는 어느 계좌로 물어도 같다.
     finder = search.Search(trader)
 
     def info(_):
         return {"real": trader.real, "maxOrder": trader.max_order, "maxDay": trader.max_day,
-                "today": trader.bought_today()}
+                "today": trader.bought_today(), **book.info()}
 
     def quote(ask):
         code = str(ask.get("code", "")).upper()
@@ -220,10 +233,10 @@ def make_routes(trader):
 
     return {
         "info": info, "quote": quote,
-        "balance": lambda _: trader.balance(), "cash": lambda _: {"cash": trader.cash()},
-        "orders": lambda _: {"items": trader.open_orders()},
-        "preview": trader.preview, "preview-cancel": lambda ask: trader.preview_cancel(ask.get("no")),
-        "confirm": lambda ask: trader.confirm(str(ask.get("id"))),
+        "balance": lambda ask: book.pick(ask).balance(), "cash": lambda ask: {"cash": book.pick(ask).cash()},
+        "orders": lambda ask: {"items": book.pick(ask).open_orders()},
+        "preview": book.preview, "preview-cancel": book.preview_cancel,
+        "confirm": lambda ask: book.confirm(str(ask.get("id"))),
         "find": finder.find, "gaps": finder.gaps, "chart": finder.chart, "daily": finder.daily, "stocks": finder.all_stocks,
     }
 
@@ -316,12 +329,39 @@ def keep_running():
         pass  # 끄지 못해도 프로그램은 쓸 수 있다.
 
 
+def open_accounts(args):
+    """등록한 실전 계좌를 모두 연결한다. 연결하지 못한 계좌는 빼고 알린다."""
+    items = accounts.load()
+    if args.setkey or not items:
+        accounts.add(items)
+        items = accounts.load()
+    traders, failed, message = [], [], ""
+    for item in items:
+        trader = Trader(True, args.max_order, args.max_day, [item["app"], item["secret"]], item["id"], item["name"])
+        try:
+            trader.tail = accounts.account_tail(trader.keys, trader.ready())
+        except KiwoomError as error:
+            failed.append(item["name"])
+            message = f"'{item['name']}' 계좌를 연결하지 못했습니다. {error}"
+            print(message)
+            continue
+        traders.append(trader)
+        print(f"계좌 연결: {trader.name}" + (f" (끝자리 {trader.tail})" if trader.tail else " (계좌번호 확인 안 됨)"))
+    if not traders:
+        raise KiwoomError("연결된 계좌가 없습니다.")
+    tails = [t.tail for t in traders if t.tail]
+    if len(set(tails)) < len(tails):
+        print("주의: 계좌번호 끝자리가 같은 계좌가 있습니다. 같은 계좌의 키를 두 번 등록했는지 확인하세요.")
+    return accounts.Accounts(traders, failed)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--real", action="store_true")
     parser.add_argument("--max-order", type=int, default=1_000_000)
     parser.add_argument("--max-day", type=int, default=3_000_000)
-    parser.add_argument("--setkey", action="store_true", help="키 다시 입력")
+    parser.add_argument("--setkey", action="store_true", help="계좌(키) 추가")
+    parser.add_argument("--accounts", action="store_true", help="계좌 관리")
     parser.add_argument("--cloud", action="store_true")
     parser.add_argument("--setpin", action="store_true")
     parser.add_argument("--port", type=int, default=8765)
@@ -329,18 +369,29 @@ def main():
     if not args.real:
         kiwoom.BASE = "https://mockapi.kiwoom.com"
         kiwoom.ENV = HERE / ".env.mock"
+    if args.accounts:
+        try:
+            accounts.manage()
+        except KiwoomError as error:
+            print(error)
+            return 1
+        except (KeyboardInterrupt, EOFError):
+            return 1
+        return 0
     try:
         print("== 실전투자 (실제 돈) ==" if args.real else "== 모의투자 (가상 돈) ==")
         if args.real and input("실제 돈으로 주문합니다. 계속하려면 '실전'이라고 입력하세요: ").strip() != "실전":
             print("시작하지 않았습니다.")
             return 1
-        keys = kiwoom.load_keys()
-        if args.setkey or not all(keys):
-            if not args.real:
+        if args.real:
+            trader = open_accounts(args)
+        else:
+            keys = kiwoom.load_keys()
+            if args.setkey or not all(keys):
                 print("키움 '모의투자'용으로 따로 발급받은 키를 넣으세요. 실전 키로는 접속되지 않습니다.")
-            keys = kiwoom.ask_keys()
-        trader = Trader(args.real, args.max_order, args.max_day, keys)
-        trader.ready()
+                keys = kiwoom.ask_keys()
+            trader = Trader(False, args.max_order, args.max_day, keys)
+            trader.ready()
         routes, worker = make_routes(trader), None
         if args.cloud:
             supabase = cloud.Supabase()

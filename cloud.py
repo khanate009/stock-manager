@@ -20,6 +20,8 @@ SESSION, PIN_FILE, CONFIG = HERE / ".env.cloud", HERE / ".env.pin", HERE / "conf
 PIN_ROUNDS = 600_000  # trade.html의 PIN_ROUNDS와 같아야 한다.
 TABLE = "/rest/v1/trade_requests"
 
+PIN_TRIES, PIN_LOCK_SECONDS = 10, 60  # 이만큼 틀리면 잠깐 잠근다.
+
 
 class LoginNeeded(KiwoomError):
     pass
@@ -81,13 +83,17 @@ def pin_hash(pin, salt):
 
 def set_pin():
     print("웹사이트에서 주문할 때 쓸 '주문 비밀번호'를 정합니다. 로그인 비밀번호와 다르게 하세요. 화면에는 보이지 않습니다.")
-    pin = getpass.getpass("주문 비밀번호 (8자 이상): ")
-    if len(pin) < 8:
-        raise KiwoomError("주문 비밀번호가 8자보다 짧습니다. 저장하지 않았습니다.")
-    if getpass.getpass("한 번 더: ") != pin:
-        raise KiwoomError("두 비밀번호가 다릅니다. 저장하지 않았습니다.")
+    while True:
+        pin = getpass.getpass("주문 비밀번호 (8자 이상): ")
+        if len(pin) < 8:
+            print("  8자보다 짧습니다. 다시 입력하세요.")
+        elif getpass.getpass("한 번 더: ") != pin:
+            print("  두 비밀번호가 다릅니다. 처음부터 다시 입력하세요.")
+        else:
+            break
     salt = secrets.token_hex(16)
     PIN_FILE.write_text(f"{salt}:{pin_hash(pin, salt)}", encoding="utf-8")
+    print("새 주문 비밀번호를 저장했습니다. 웹사이트를 새로고침한 뒤 쓰세요.")
 
 
 def order_text(order):
@@ -107,14 +113,14 @@ class Worker:
     def confirm(self, ask):
         """주문 비밀번호로 서명한 주문만 보낸다. 비밀번호 자체는 인터넷으로 오지 않는다."""
         if time.time() < self.locked_until:
-            raise KiwoomError("주문 비밀번호를 여러 번 틀려서 잠겼습니다. 10분 뒤 다시 시도하세요. 주문은 보내지 않았습니다.")
+            raise KiwoomError("주문 비밀번호를 여러 번 틀려서 잠겼습니다. 1분 뒤 다시 시도하세요. 주문은 보내지 않았습니다.")
         order = self.trader.order(str(ask.get("id")))
         if order:
             right = hmac.new(bytes.fromhex(self.key), order_text(order).encode(), "sha256").hexdigest()
             if not hmac.compare_digest(right.encode(), str(ask.get("sign", "")).encode()):
                 self.fails += 1
-                if self.fails >= 5:
-                    self.fails, self.locked_until = 0, time.time() + 600
+                if self.fails >= PIN_TRIES:
+                    self.fails, self.locked_until = 0, time.time() + PIN_LOCK_SECONDS
                 raise KiwoomError("주문 비밀번호가 맞지 않습니다. 주문은 보내지 않았습니다.")
             self.fails = 0
         return self.trader.confirm(str(ask.get("id")))
